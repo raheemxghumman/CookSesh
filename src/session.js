@@ -85,10 +85,10 @@ function childEnv() {
 }
 
 // What to run. Claude runs inside cmd, so leaving Claude returns to a prompt.
-function commandFor(mode, bypass, { resumeId = null, settingsFile = null, mcpFile = null, dropDir = null } = {}) {
+function commandFor(mode, bypass, { resumeId = null, settingsFile = null, mcpFile = null, pluginDir = null } = {}) {
   const flags = [];
   if (mcpFile) flags.push(`--mcp-config "${mcpFile}"`); // the room's tools
-  if (dropDir) flags.push(`--add-dir "${dropDir}"`); // pictures guests attach
+  if (pluginDir) flags.push(`--plugin-dir "${pluginDir}"`); // the /cooksesh: commands
   if (settingsFile) flags.push(`--settings "${settingsFile}"`);
   if (bypass) flags.push('--dangerously-skip-permissions');
   if (/^[0-9a-f-]{36}$/i.test(resumeId || '')) flags.push(`--resume ${resumeId}`);
@@ -103,9 +103,9 @@ function commandFor(mode, bypass, { resumeId = null, settingsFile = null, mcpFil
 }
 
 class Session extends EventEmitter {
-  constructor({ cwd, mode = 'terminal', bypass = false, askFirst = true, hostName = '', command = null, resumeId = null, settingsFile = null, mcpFile = null, dropDir = null, key = null, source = null }) {
+  constructor({ cwd, mode = 'terminal', bypass = false, askFirst = true, hostName = '', command = null, resumeId = null, settingsFile = null, mcpFile = null, pluginDir = null, dropDir = null, key = null, source = null }) {
     super();
-    Object.assign(this, { cwd, mode, bypass, askFirst, hostName: cleanName(hostName), command, resumeId, settingsFile, mcpFile, dropDir });
+    Object.assign(this, { cwd, mode, bypass, askFirst, hostName: cleanName(hostName), command, resumeId, settingsFile, mcpFile, pluginDir, dropDir });
     this.source = source; // a window that is open already (attach.js), instead of a new terminal
     this.fixedKey = key;
     this.key = null;

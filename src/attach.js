@@ -126,7 +126,7 @@ const textOf = (content) => (typeof content === 'string' ? content : (content ||
 
 // Turns lines of the log into the same events Claude's hooks send (hooks.js).
 class LogReader {
-  constructor(onEvent) { this.onEvent = onEvent; this.last = ''; this.tools = new Map(); }
+  constructor(onEvent) { this.onEvent = onEvent; this.last = ''; this.command = ''; this.tools = new Map(); }
   line(raw) {
     let j;
     try { j = JSON.parse(raw); } catch { return; }
@@ -140,8 +140,13 @@ class LogReader {
     } else if (j.type === 'user' && content && !(Array.isArray(content) && content.some((c) => c.type === 'tool_result'))) {
       const text = textOf(content).trim();
       if (text.startsWith('[Request interrupted')) this.over('Interrupt', base);
-      else if (text && !/^<[a-z-]+>/.test(text)) { this.open = true; this.last = ''; this.onEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: text }); }
+      // A typed command. Some start a turn, some (such as /clear) do not: that shows in what follows.
+      else if (/^<command-(name|message)>/.test(text)) this.command = `${/<command-name>([^<]*)/.exec(text)?.[1] || ''} ${/<command-args>([^<]*)/.exec(text)?.[1] || ''}`.trim();
+      else if (text && !/^<[a-z-]+>/.test(text)) {
+        this.command = ''; this.open = true; this.last = ''; this.onEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: text }); }
     } else if (j.type === 'assistant' && Array.isArray(content)) {
+      if (this.command && !this.open) { this.open = true; this.last = ''; this.onEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: this.command }); }
+      this.command = '';
       for (const c of content) if (c.type === 'tool_use') { this.tools.set(c.id, { name: c.name, input: c.input }); if (this.tools.size > 200) this.tools.delete(this.tools.keys().next().value); }
       const text = textOf(content).trim();
       if (text) this.last = text;
