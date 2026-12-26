@@ -223,7 +223,7 @@ const has = (line) => { const b = view.term.buffer.active; for (let y = 0; y < b
     await away.screenshot({ path: path.join(shots, 'host-detached.png') });
     await host.screenshot({ path: path.join(shots, 'host-away.png') });
     check(await away.textContent('#win-title') === 'test' && await away.evaluate(() => document.getElementById('dock').getBoundingClientRect().right <= navigator.windowControlsOverlay.getTitlebarAreaRect().width), 'the detached terminal has its own top bar, clear of the window buttons');
-    await away.click('#dock');
+    await Promise.all([away.waitForEvent('close'), away.click('#dock').catch(() => {})]); // the click closes the page it was made on
     await host.waitForSelector('#away', { state: 'hidden' });
     check(app.windows().length === 1, '"Back to the app" closes that window');
     await host.click('#term-box'); await host.keyboard.type('echo back home'); await host.keyboard.press('Enter');
