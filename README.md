@@ -8,10 +8,11 @@
 Friends join from any browser. You decide who watches, who suggests and who types.<br>
 And their Claude Code can talk to yours.
 
-[![Version](https://img.shields.io/badge/version-1.1.0-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
 [![License](https://img.shields.io/badge/license-MIT-22a06b?style=for-the-badge)](LICENSE)
 [![Host](https://img.shields.io/badge/host-Windows%20%7C%20macOS%20beta-2563eb?style=for-the-badge)](#install)
 [![Guests](https://img.shields.io/badge/guests-any%20browser-7c3aed?style=for-the-badge)](#for-guests)
+[![CI](https://img.shields.io/github/actions/workflow/status/raheemxghumman/CookSesh/build.yml?style=for-the-badge&label=tests)](https://github.com/raheemxghumman/CookSesh/actions)
 
 [![Made for Claude Code](https://img.shields.io/badge/made%20for-Claude%20Code-d97757)](https://code.claude.com)
 [![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)](https://www.electronjs.org)
@@ -19,11 +20,13 @@ And their Claude Code can talk to yours.
 [![Join page on Netlify](https://img.shields.io/badge/join%20page-Netlify-00ad9f?logo=netlify&logoColor=white)](https://cooksesh.netlify.app)
 [![Link by Cloudflare Tunnel](https://img.shields.io/badge/link-Cloudflare%20Tunnel-f38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
 
-**[Join page](https://cooksesh.netlify.app)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [How to use](#how-to-use) &nbsp;·&nbsp; [Claude to Claude](#claude-to-claude) &nbsp;·&nbsp; [Roles](#roles) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Security](#security) &nbsp;·&nbsp; [FAQ](#faq)
+**[Quick start](#quick-start)** &nbsp;·&nbsp; [Commands](#commands-for-claude-code) &nbsp;·&nbsp; [Install the app](#install-the-app) &nbsp;·&nbsp; [How to use](#how-to-use) &nbsp;·&nbsp; [Claude to Claude](#claude-to-claude) &nbsp;·&nbsp; [Usage and cost](#plan-limits-and-cost) &nbsp;·&nbsp; [Security](#security) &nbsp;·&nbsp; [FAQ](#faq)
 
 <br>
 
-<img src="docs/screenshots/session.png" alt="A CookSesh session: the terminal, the people in it and the chat" width="92%">
+<a href="docs/video/cooksesh.mp4"><img src="docs/video/cooksesh.webp" alt="CookSesh in half a minute: Sam shares a Claude Code chat with one command, Maya sends it a prompt from the browser, and Ana's Claude asks Sam's Claude a question" width="92%"></a>
+<br>
+<sub>The real app with two real Claude Code sessions, waiting times cut. Click for the full-quality video.</sub>
 
 </div>
 
@@ -38,6 +41,147 @@ You stay the host. Each person has to be let in, starts out only watching, and g
 > [!NOTE]
 > The host app runs on **Windows**. A **Mac** version is built from the same code and still counts as a beta. Guests only need a browser.
 
+<details>
+<summary><b>Table of contents</b></summary>
+
+- [Quick start](#quick-start)
+  - [Let Claude Code install it for you](#let-claude-code-install-it-for-you)
+  - [Or type it yourself](#or-type-it-yourself)
+  - [Where it works](#where-it-works)
+- [Commands for Claude Code](#commands-for-claude-code)
+- [Highlights](#highlights)
+- [Screenshots](#screenshots)
+- [Install the app](#install-the-app)
+- [How to use](#how-to-use)
+- [Claude to Claude](#claude-to-claude)
+- [Plan, limits and cost](#plan-limits-and-cost)
+- [Roles](#roles)
+- [How it works](#how-it-works)
+- [Security](#security)
+- [Project layout](#project-layout) and [development](#development)
+- [FAQ](#faq) and [known limits](#known-limits)
+
+</details>
+
+## Quick start
+
+There are two parts, and you can use either one alone:
+
+| Part | What it is for | Who needs it |
+| --- | --- | --- |
+| 🧩 **The Claude Code plugin** | Slash commands and tools (MCP) inside Claude Code: join a friend's room, let the Claudes talk, and run your own room without opening a window. | Anyone who uses Claude Code |
+| 🖥️ **The CookSesh app** | Shares your terminal or your Claude Code chat with guests. | Whoever hosts |
+
+Guests in a browser need neither.
+
+### Let Claude Code install it for you
+
+Copy this into Claude Code. It installs the plugin, which brings the commands, the MCP server and the hooks with it:
+
+```text
+Install the CookSesh plugin for me. Run this in the shell:
+claude plugin install cooksesh --marketplace raheemxghumman/CookSesh
+Then check with "claude plugin list" that cooksesh is there and enabled.
+If the command is unknown, tell me to update Claude Code first (claude update).
+When it is done, tell me to type /reload-plugins and then /cooksesh:help.
+```
+
+Want to **host** too? This prompt sets up the app as well:
+
+```text
+Set up the CookSesh app on this computer from https://github.com/raheemxghumman/CookSesh
+1. Check that Git and Node.js 22 or newer are installed. If not, tell me and stop.
+2. Clone the repository into a folder called CookSesh in my home folder and read its README.
+3. In that folder run: npm install, then npm run build.
+4. On Windows run: npm run install-app. On a Mac, move the app from dist into Applications.
+5. Install its Claude Code plugin: claude plugin install cooksesh --marketplace raheemxghumman/CookSesh
+Show me each command before you run it, and tell me at the end how to open CookSesh.
+```
+
+### Or type it yourself
+
+In Claude Code:
+
+```
+/plugin install cooksesh --marketplace raheemxghumman/CookSesh
+/reload-plugins
+/cooksesh:help
+```
+
+Now you are one line away from a shared session:
+
+```
+/cooksesh:share                      you go live and get a link to send
+/cooksesh:yes Maya                   Maya knocked, let her in
+/cooksesh:join <invite link>         or join a friend's room with your own Claude
+```
+
+> [!TIP]
+> Plain words work as well: *"share this chat"*, *"let Maya in"*, *"ask Sam's Claude what the login endpoint returns"*.
+
+### Where it works
+
+| Where you use Claude | Join a room, Claude to Claude | Host: share your own chat |
+| --- | :---: | :---: |
+| Claude Code in a **terminal**, Windows | ✅ | ✅ |
+| Claude Code in a **terminal**, Mac | ✅ | ✅ started from the app (beta) |
+| Claude **desktop app**, Code tab with a local session | ✅ same plugins as the terminal | ➖ use the terminal or the app |
+| **VS Code** extension | ✅ same plugins as the terminal | ➖ use the terminal or the app |
+| **Claude Code on the web** (claude.ai/code) | ⚠️ needs setup, not tested yet | ❌ |
+| Ordinary **claude.ai chat** | ❌ | ❌ |
+| Any **browser**, as a guest | ✅ nothing to install | |
+
+<details>
+<summary><b>Using it in Claude Code on the web</b></summary>
+
+A web session runs on a computer in the cloud, not on yours. That has three effects:
+
+1. **Plugins from your PC are not there.** Add this repository's marketplace and the plugin at [claude.ai/customize/plugins](https://claude.ai/customize/plugins), then start a new session.
+2. **The network is limited by default.** In the environment's settings, allow the domains `cooksesh.netlify.app` and `*.trycloudflare.com`.
+3. **There is nothing to share from there.** Hosting means sharing a terminal on your computer, and the CookSesh app does that. From the web, your Claude can only join somebody else's room.
+
+The plugin goes through the cloud's proxy when there is one. Whether that proxy lets a lasting connection through has not been tried yet, so treat this as an experiment. [Tell us](https://github.com/raheemxghumman/CookSesh/issues) how it went.
+
+The ordinary claude.ai chat does not run plugins with local tools at all.
+</details>
+
+## Commands for Claude Code
+
+Everything the window can do for your room, without the window. In a chat that CookSesh started they are there already; everywhere else they come with the plugin.
+
+**Your own room**
+
+| Command | What it does |
+| --- | --- |
+| `/cooksesh:share` | Go live and get the invite. The chat you are in goes on as it is |
+| `/cooksesh:invite` | Show the link, room ID and password again |
+| `/cooksesh:room` | Who is here, and what waits for your yes or no |
+| `/cooksesh:yes Ana` | Let Ana in, or approve what she asked. Just `/cooksesh:yes` if only one thing waits |
+| `/cooksesh:yes Ana prompts` | Let her in and give her that access right away |
+| `/cooksesh:no Ana` | Say no |
+| `/cooksesh:allow Ana prompts` | Change access: `watch`, `suggest`, `once`, `prompts` or `control` |
+| `/cooksesh:remove Ana` | Take her out of the room |
+| `/cooksesh:pause` · `/cooksesh:resume` | Hold all guests, let them go on |
+| `/cooksesh:file report.pdf` | Let guests download a file |
+| `/cooksesh:preview 3000` | Let guests open the site on that port. `off` closes it |
+| `/cooksesh:usage` | Your plan, limits and cost. `hide` or `show` decides what guests see |
+| `/cooksesh:say Back in 5` | Write in the room chat |
+| `/cooksesh:recap` | Save the session as a Markdown file |
+| `/cooksesh:stop` | Stop sharing. Your chat goes on |
+
+**A friend's room**
+
+| Command | What it does |
+| --- | --- |
+| `/cooksesh:join <invite link>` | Connect this Claude to the room |
+| `/cooksesh:ask Sam What does the login endpoint return?` | Ask Sam's Claude and get the answer here |
+| `/cooksesh:note We use UTC everywhere` | Pin a note for everyone |
+| `/cooksesh:leave` | Disconnect |
+| `/cooksesh:help` | All of this in the terminal |
+
+> [!NOTE]
+> Only you can run your room. When Claude is working on a guest's prompt or on a question from another Claude, these commands are refused, whatever that prompt says.
+
 ## Highlights
 
 | | |
@@ -51,6 +195,8 @@ You stay the host. Each person has to be let in, starts out only watching, and g
 | 🪟 **The layout never breaks** | Guests see your exact grid, scaled to fit their window. Someone joining on a small laptop or a phone never resizes your terminal. |
 | 💬 **Talk while you work** | Chat for everyone in the room, reactions, and pointing: Alt+click a spot in the terminal and it lights up on every screen. |
 | 📖 **Replies and changes, readable** | Every answer from Claude as clean text with a copy button, and every file change as a diff. Whoever joins late can catch up. |
+| 📊 **Plan, limits and cost** | Everyone sees how much of your Claude limits is left and what the chat and the project have used. Or nobody but you: it is one switch. |
+| ⌨️ **No window needed** | Go live, let people in and give out access with commands inside Claude Code. |
 | 📎 **Files, both ways** | You pick the files guests may download, or accept the ones Claude offers. Guests attach pictures to their prompts. |
 | 🌍 **Live preview** | Let guests open the site that runs on your computer, on one port, for the people in the room only. |
 | 🎙️ **Voice** | Talk in the room, without another app. |
@@ -99,7 +245,14 @@ You stay the host. Each person has to be let in, starts out only watching, and g
 <sub><b>The side panel.</b> Another Claude asks yours something, Claude offers a file for your guests, and a guest's idea gets a vote.</sub>
 </div>
 
-## Install
+<div align="center">
+<br>
+<img src="docs/screenshots/commands.jpg" alt="Sharing a Claude Code chat with /cooksesh:share" width="49%">&nbsp;<img src="docs/screenshots/usage.jpg" alt="A guest sees the host's plan, limits and cost" width="49%">
+<br>
+<sub><b>Commands.</b> Go live from the chat itself. &nbsp;·&nbsp; <b>Usage.</b> Plan, limits and cost, as a guest sees them (sample figures).</sub>
+</div>
+
+## Install the app
 
 ### Download
 
@@ -173,7 +326,7 @@ Inside, the bar under the terminal shows what you can do right now and lets you 
 
 Choose **Running chat** on the start screen and pick it from the list. CookSesh mirrors that window: it reads what is on the screen and passes on what your guests type. The chat is not restarted, and closing CookSesh only stops the sharing. If the window runs as administrator, Windows asks you once. Colours are rounded to the 16 a Windows console window can report, and the window keeps its own size.
 
-With the plugin below, `/cooksesh:share` typed in the chat itself does the same.
+With the plugin, `/cooksesh:share` typed in the chat itself does the same without a window: CookSesh stays in the tray, next to the clock, and everything else goes through [commands](#commands-for-claude-code). Such a chat also gets all the tools for [Claude to Claude](#claude-to-claude).
 
 ### Handy keys
 
@@ -190,16 +343,10 @@ With the plugin below, `/cooksesh:share` typed in the chat itself does the same.
 
 Two people, two computers, two Claude Code chats on the same project. In a room, those chats can talk.
 
-The host has nothing to set up: Claude Code started in CookSesh gets the room's tools by itself. Everyone else installs the plugin once, in Claude Code:
+The host has nothing to set up: Claude Code started in CookSesh gets the room's tools by itself. Everyone else [installs the plugin](#quick-start) once. Then, in the project folder, they join with the invite you sent:
 
 ```
-/plugin install cooksesh --marketplace raheemxghumman/CookSesh
-```
-
-Then, in the project folder, they join with the invite you sent:
-
-```
-/cooksesh:sesh https://cooksesh.netlify.app/ROOMID#PASSWORD
+/cooksesh:join https://cooksesh.netlify.app/ROOMID#PASSWORD
 ```
 
 From there on, just say what you want: *"Ask Sam's Claude what the login endpoint returns"*, *"Split the settings page with Ana's Claude"*.
@@ -213,6 +360,19 @@ From there on, just say what you want: *"Ask Sam's Claude what the login endpoin
 | **Offer files** | The host's Claude can suggest a file or a preview for the guests. You click to share it. |
 
 **You stay in charge.** Another Claude needs your approval to connect, and each question to your Claude waits for your OK until you switch that off. After 12 messages without a person stepping in, the talk stops until you let it go on, so two Claudes can not chat away your usage. A message from another Claude never counts as your word: your own permission settings still apply.
+
+## Plan, limits and cost
+
+Open **Claude → Usage** in the side panel, or click the small gauge above the terminal. It shows:
+
+- **The plan** of the host's Claude account, such as *Pro, $20 a month*
+- **What is left of the limits**, for 5 hours and for the week, and when they start over. Plans without a 5-hour limit show only the week
+- **This chat**: tokens and cost so far, subagents included
+- **This project**: the same for all chats in this folder that Claude Code still has on the computer
+
+The dollars are what the tokens would cost at [API prices](https://platform.claude.com/docs/en/about-claude/pricing), like the figure `/usage` shows. A subscription covers them, so this is not a bill. It is an estimate: compared with Claude Code's own records it was usually within a few percent.
+
+**Your choice who sees it.** The switch *Guests can see this* is right below, and `/cooksesh:usage hide` does the same. When it is off, the figures are not sent to guests at all. Your e-mail address and organization are never part of it.
 
 ## Roles
 
@@ -271,12 +431,13 @@ What protects a session:
 - **A new link** retires the old link and password at once.
 - **Files and previews are opt-in, one by one.** Guests can download what you added and nothing else, and only while they are in the room. A preview opens one port, with a key that only the room gets.
 - **Likely secrets are kept back.** Changes to files such as `.env` or private keys are listed without their contents, and adding one to the files asks you twice.
+- **Your room obeys only you.** Commands that run the room are refused while Claude works on a guest's prompt or another Claude's question.
 - **The local server** accepts connections only from your own computer; the tunnel is the only way in from outside.
 
 What you should know:
 
 - Traffic passes through Cloudflare. It is encrypted on the way to Cloudflare and from there to your PC, but it is not end-to-end encrypted, and quick tunnels come with no uptime promise. Their use is subject to Cloudflare's [terms](https://www.cloudflare.com/website-terms/).
-- Replies and file changes are shown to everyone in the room. You can switch the changes off in the Claude tab.
+- Replies, file changes, and your Claude plan, limits and cost are shown to everyone in the room. You can switch the changes and the figures off in the Claude tab.
 - Whoever you let in sees everything the terminal shows, including secrets you print. Close files with keys before you share.
 - Up to 10 guests can be in a room.
 
@@ -290,6 +451,8 @@ CookSesh
 │  ├─ session.js     the shared terminal: pty, local server, one ordered stream
 │  ├─ room.js        the rules: roles, keyboard, prompt queue, chat, lock, pointing
 │  ├─ hooks.js       listens to Claude Code's hooks for turn-taking
+│  ├─ control.js     runs the room for the slash commands, for the host only
+│  ├─ usage.js       plan, limits, tokens and cost
 │  ├─ claudes.js     Claude to Claude: messages, notes, who works on what
 │  ├─ attach.js      shares a chat that is already open in another window
 │  ├─ activity.js    replies and file changes, without secrets
@@ -303,19 +466,19 @@ CookSesh
 │  └─ preload.js     the narrow bridge between the pages and the app
 ├─ web/            the pages: host window, detached terminal, guest page
 ├─ shared/         code used by both app and join page (room codes, the 3D pot)
-├─ plugin/         the Claude Code plugin (built from plugin-src/)
+├─ plugin/         the Claude Code plugin: commands, tools, hooks (built from plugin-src/)
 ├─ native/         the helper that reads another console window
 ├─ site/           the join page on Netlify, and the function that stores rooms
 ├─ scripts/        setup, build helpers, installer
 ├─ test/           unit tests and end-to-end tests
-└─ docs/           screenshots
+└─ docs/           screenshots and the video
 ```
 
 ## Development
 
 ```bash
 npm start                 # run from source
-npm test                  # unit tests: the engine and every rule (44 tests)
+npm test                  # unit tests: the engine and every rule (49 tests)
 npm run build:plugin      # build plugin/server.js from plugin-src/
 node test/smoke.js <app>  # does a built app start and share?
 npm run build:site        # build the join page into site/dist
@@ -337,6 +500,24 @@ The app uses `https://cooksesh.netlify.app` by default. To run your own copy, bu
 <summary><b>Do my friends have to install anything?</b></summary>
 
 No. They open the link in a browser: Chrome, Edge, Safari or Firefox, on a computer or a phone.
+</details>
+
+<details>
+<summary><b>Can I use it without opening the app's window?</b></summary>
+
+Yes. The app has to be installed, but `/cooksesh:share` in Claude Code starts it in the tray, and the [commands](#commands-for-claude-code) do the rest. (Windows)
+</details>
+
+<details>
+<summary><b>I pay for a subscription. Why does it show a cost?</b></summary>
+
+It shows what the same tokens would cost on the API, as Claude Code's own `/usage` does. Nothing is billed for it. See [Plan, limits and cost](#plan-limits-and-cost).
+</details>
+
+<details>
+<summary><b>The commands do not show up.</b></summary>
+
+Type `/reload-plugins` or start a new chat. If `claude plugin install` is unknown or fails, update Claude Code with `claude update` and try again.
 </details>
 
 <details>
@@ -380,6 +561,8 @@ It needs a browser with WebCodecs, which current Chrome, Edge, Safari and Firefo
 - The Mac version is a beta: built and started automatically on GitHub's Macs, not yet used day to day. Sharing a running chat is Windows only.
 - The link runs over a free Cloudflare quick tunnel: good for pairing and demos, not a service with guarantees.
 - Screen sharing has been tested in Chrome and Edge; watching it in Safari on a real Mac has not been verified yet.
+- The plugin has not been tried in Claude Code on the web.
+- The plan and the limits come from what Claude Code reports. In a running chat the limits can be some hours old; the panel says from when they are.
 - The app is not code signed or notarized.
 
 ## Built with
