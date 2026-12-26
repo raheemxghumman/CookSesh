@@ -1,5 +1,5 @@
 ---
-name: sesh
+name: join
 description: Work together with other people's Claude Code sessions in a CookSesh room. Use when the user pastes a CookSesh invite (a cooksesh.netlify.app link, or a room ID and password), or asks to join a sesh, connect to a friend's Claude, ask another Claude something, or split work between Claudes on the same project.
 argument-hint: "[invite link, or room ID and password]"
 ---

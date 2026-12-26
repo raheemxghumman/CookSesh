@@ -9,9 +9,11 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
+const https = require('https');
 const WebSocket = require('ws');
 const box = require('../shared/box');
-const { TOOLS, answer } = require('../shared/claude-tools');
+const { TOOLS, HOST_TOOLS, answer } = require('../shared/claude-tools');
+const { agentFor } = require('../shared/proxy');
 const { claim, RULE, CURVE } = require('../src/friends');
 const { version } = require('../package.json');
 
@@ -19,6 +21,7 @@ const SITE = process.env.COOKSESH_SITE || 'https://cooksesh.netlify.app';
 const HOME = process.env.COOKSESH_HOME || path.join(os.homedir(), '.cooksesh');
 const ME = path.join(HOME, 'me.json'); // name, and the key trusted hosts know this computer by
 const LIVE = path.join(HOME, 'live', `${process.ppid}.json`); // how hook.js finds this process
+const DOOR = path.join(HOME, 'live', `host-${process.ppid}.json`); // there while the app shares this very chat
 const INSIDE = !!process.env.COOKSESH; // started by CookSesh itself: that Claude has the room's tools already
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -37,7 +40,6 @@ const OWN = [
   },
   { name: 'leave_room', description: 'Disconnect this Claude Code session from the CookSesh room.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'read_message', description: 'Read a message from another Claude that is waiting for the OK of your user. Ask them first.', inputSchema: { type: 'object', additionalProperties: false, required: ['message_id'], properties: { message_id: { type: 'string' } } } },
-  { name: 'share_this_session', description: 'Share this running Claude Code session, as it is, with people in a browser: opens the CookSesh app, which mirrors this window. Nothing restarts. Windows only.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
 ];
 
 // ---------- the room ----------
@@ -52,11 +54,22 @@ function parseInvite(text) {
   return { id: box.clean(id), pass: box.clean(pass) };
 }
 
+const CLOUD = 'In a cloud session, open the environment settings and add these two to the allowed domains: cooksesh.netlify.app and *.trycloudflare.com. Then start a new session.';
+function get(url) {
+  return new Promise((resolve, reject) => {
+    const req = (url.startsWith('https:') ? https : http).get(url, { agent: agentFor(url), timeout: 15_000 }, (res) => {
+      let text = '';
+      res.setEncoding('utf8').on('data', (d) => { text += d; }).on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
 async function whereIs({ id, pass }) {
-  const res = await fetch(`${SITE}/api/room/${id}`, { signal: AbortSignal.timeout(15_000) }).catch(() => { throw new Error('The CookSesh site could not be reached. Check the internet connection.'); });
+  const res = await get(`${SITE}/api/room/${encodeURIComponent(id)}`).catch((e) => { throw new Error(e.blocked ? `${e.message} ${CLOUD}` : 'The CookSesh site could not be reached. Check the internet connection.'); });
   if (res.status === 404) throw new Error('There is no room with that ID. Check it with the host.');
-  if (!res.ok) throw new Error(`The CookSesh site answered ${res.status}.`);
-  const { box: locked } = await res.json();
+  if (res.status !== 200) throw new Error(`The CookSesh site answered ${res.status}.`);
+  const { box: locked } = JSON.parse(res.text);
   const found = locked && await box.unlock(id, pass, locked);
   if (locked && !found) throw new Error('The password does not fit that room.');
   if (!found?.url) throw new Error('That room exists, but the host is not live right now. Try again once they are.');
@@ -91,13 +104,13 @@ async function connect(r) {
   const url = await whereIs(r);
   const own = await me(r.name);
   r.name = own.name;
-  const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/ws`, { maxPayload: 4 << 20 });
+  const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/ws`, { maxPayload: 4 << 20, agent: agentFor(url) });
   r.ws = ws;
   const friend = await proof(own, r.id, url);
   return new Promise((resolve, reject) => {
     let inside = false;
     ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', kind: 'claude', key: r.pass, name: r.name, resume: r.resume, friend })));
-    ws.on('error', () => {});
+    ws.on('error', (e) => { if (e.blocked) r.over ||= `${e.message} ${CLOUD}`; });
     ws.on('close', () => {
       clearInterval(beat);
       for (const c of r.calls.values()) c.reject(new Error('The connection to the room dropped. It is being restored; try again in a moment.'));
@@ -162,6 +175,46 @@ function announce(r) {
   return [...answers.map((m) => m.text), ...others.map((m) => `${m.m.fromName} sent you message ${m.m.id} through the CookSesh room. Tell your user, and ask whether you should read and answer it. If they agree, call read_message with message_id ${m.m.id}.`)].join('\n\n---\n\n');
 }
 
+// ---------- the app, when it shares this chat ----------
+
+const door = () => { const url = readJson(DOOR)?.url; return /^http:\/\/127\.0\.0\.1:\d+\/[\w-]+$/.test(url || '') ? url : null; };
+function askApp(name, args) {
+  const url = new URL(door());
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+      let text = '';
+      res.setEncoding('utf8').on('data', (d) => { text += d; }).on('end', () => {
+        let r;
+        try { r = JSON.parse(text).result; } catch { reject(new Error('CookSesh gave no answer.')); return; }
+        if (r.isError) reject(new Error(r.content[0].text)); else resolve(r.content[0].text);
+      });
+    });
+    req.on('error', () => { fs.rmSync(DOOR, { force: true }); reject(new Error('This chat is not shared any more. /cooksesh:share starts again.')); });
+    req.end(body);
+  });
+}
+// Opens the app in the tray with a mirror of this window.
+async function shareThis() {
+  if (process.platform !== 'win32') throw new Error('Sharing a chat that is already running works on Windows only. On a Mac, open CookSesh and choose "Resume a chat". The commands work there too.');
+  const exe = process.env.COOKSESH_APP || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CookSesh', 'CookSesh.exe');
+  if (!fs.existsSync(exe)) throw new Error('The CookSesh app is not installed on this computer. How to get it: https://github.com/raheemxghumman/CookSesh#install');
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^(ELECTRON_|CLAUDE)/i.test(k)) delete env[k];
+  spawn(exe, [`--attach=${process.ppid}`, '--quiet'], { detached: true, stdio: 'ignore', env }).unref();
+  for (let i = 0; i < 150 && !door(); i++) await wait(200);
+  if (!door()) throw new Error('CookSesh did not get this chat on air. Have a look at its window: Windows may be asking for permission.');
+}
+async function controlRoom(a) {
+  // A turn spent on another Claude's message is not the user's own.
+  if (room?.current?.length) throw new Error('Refused: this turn is about a message from another Claude, and only your user can run the room.');
+  if (a.action === 'share' && !door()) await shareThis();
+  if (door()) return askApp('control_room', a);
+  if (room && a.action === 'status') return callRoom('who_is_here', {});
+  if (room && a.action === 'say') return callRoom('say_in_chat', { text: a.value });
+  throw new Error(room ? "You are a guest in this room. Only its host can do that." : 'This chat is not shared yet. /cooksesh:share starts it.');
+}
+
 // ---------- hook.js talks to this ----------
 
 const secret = crypto.randomBytes(18).toString('hex');
@@ -222,22 +275,16 @@ async function call(name, a) {
     tell({ t: 'read', id: m.m.id });
     return m.text;
   }
-  if (name === 'share_this_session') {
-    if (process.platform !== 'win32') throw new Error('Sharing a session that is already running works on Windows only. On a Mac, open CookSesh and choose "Resume a chat".');
-    const exe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CookSesh', 'CookSesh.exe');
-    if (!fs.existsSync(exe)) throw new Error('The CookSesh app is not installed. Get it at https://github.com/raheemxghumman/CookSesh/releases');
-    const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE;
-    spawn(exe, [`--attach=${process.ppid}`], { detached: true, stdio: 'ignore', env }).unref();
-    return 'CookSesh is opening with this session in it. The invite link and the room ID are behind its Invite button. This chat goes on as before.';
-  }
+  if (name === 'control_room') return controlRoom(a);
+  if (HOST_TOOLS.some((t) => t.name === name)) { if (!door()) throw new Error(room ? "Only the host's Claude can do that." : 'This chat is not shared yet. /cooksesh:share starts it.'); return askApp(name, a); }
+  if (!room && door() && TOOLS.some((t) => t.name === name)) return askApp(name, a); // the host's own Claude
   if (!TOOLS.some((t) => t.name === name)) throw new Error('There is no such tool.');
   if (name === 'reply' && room) room.current = room.current.filter((id) => id !== String(a.message_id).trim());
   if (name === 'check_messages' && room && !room.auto && room.inbox.length) return announce(room) || `Waiting for your user's OK: ${room.inbox.map((m) => m.m.id).join(', ')}.`;
   return callRoom(name, a);
 }
 
-const tools = () => (INSIDE ? [] : [...OWN, ...TOOLS]);
+const tools = () => (INSIDE ? [] : [...OWN, ...TOOLS, ...HOST_TOOLS]);
 readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }

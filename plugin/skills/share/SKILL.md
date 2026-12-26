@@ -1,10 +1,8 @@
 ---
 name: share
-description: Share this running Claude Code session with people in a browser, without restarting it. Use when the user asks to share this session, let a friend watch or type here, or open this chat in CookSesh. Windows only.
+description: "Share this chat with people in a browser, and get the invite link"
+allowed-tools: mcp__plugin_cooksesh_cooksesh__control_room, mcp__cooksesh__control_room
+disable-model-invocation: true
 ---
 
-Call `share_this_session`. It opens the CookSesh app with a live mirror of this window; the chat here goes on as before.
-
-Then tell the user: the invite link and the room ID are behind the Invite button in CookSesh, and closing CookSesh only stops the sharing.
-
-If the tool says the app is missing, give the user the download link from its answer. On a Mac, tell them to open CookSesh and choose "Resume a chat" instead.
+Call the CookSesh tool `control_room` with action "share". Show the user its answer as it is, without adding to it, and do nothing else. If it refuses or fails, say why in one sentence.
