@@ -25,7 +25,7 @@ const HOST_HIGH_WATER = 1_000_000;
 const HOST_LOW_WATER = 200_000;
 const GUEST_HIGH_WATER = 4_000_000;
 const GUEST_LOW_WATER = 200_000;
-const MAX_CONNECTIONS = 30;
+const MAX_CONNECTIONS = 60; // a guest may hold three: the terminal, the screen and voice
 const MAX_GUESTS = 10;
 const GRACE_MS = 2 * 60_000; // a dropped guest may come back this long without asking again
 
@@ -37,7 +37,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
 };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
-  "img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "img-src 'self' data: blob:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 // Split off a trailing, unfinished escape sequence so that a snapshot can never
 // fall in the middle of one.
@@ -75,7 +75,7 @@ function sameKey(a, b) {
 }
 
 function childEnv() {
-  const env = { ...process.env, COLORTERM: 'truecolor' };
+  const env = { ...process.env, COLORTERM: 'truecolor', COOKSESH: '1' }; // the plugin sees that this Claude is in a room already
   // Do not let the shell believe it runs inside another Claude Code or Electron.
   for (const k of Object.keys(env)) {
     if (/^(CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SSE_PORT|SESSION_ID|CHILD_SESSION|EXECPATH)|ELECTRON_.*|NODE_OPTIONS)$/i.test(k)) delete env[k];
@@ -85,8 +85,10 @@ function childEnv() {
 }
 
 // What to run. Claude runs inside cmd, so leaving Claude returns to a prompt.
-function commandFor(mode, bypass, { resumeId = null, settingsFile = null } = {}) {
+function commandFor(mode, bypass, { resumeId = null, settingsFile = null, mcpFile = null, dropDir = null } = {}) {
   const flags = [];
+  if (mcpFile) flags.push(`--mcp-config "${mcpFile}"`); // the room's tools
+  if (dropDir) flags.push(`--add-dir "${dropDir}"`); // pictures guests attach
   if (settingsFile) flags.push(`--settings "${settingsFile}"`);
   if (bypass) flags.push('--dangerously-skip-permissions');
   if (/^[0-9a-f-]{36}$/i.test(resumeId || '')) flags.push(`--resume ${resumeId}`);
@@ -97,13 +99,14 @@ function commandFor(mode, bypass, { resumeId = null, settingsFile = null } = {})
     return [cmd, mode === 'terminal' ? '' : `/k "${claude}"`]; // cmd drops the outer quotes
   }
   const sh = process.env.SHELL || '/bin/zsh';
-  return mode === 'terminal' ? [sh, ['-l']] : [sh, ['-l', '-c', `${claude}; exec "${sh}" -l`]];
+  return mode === 'terminal' ? [sh, ['-l']] : [sh, ['-l', '-i', '-c', `${claude}; exec "${sh}" -l`]];
 }
 
 class Session extends EventEmitter {
-  constructor({ cwd, mode = 'terminal', bypass = false, askFirst = true, hostName = '', command = null, resumeId = null, settingsFile = null, key = null }) {
+  constructor({ cwd, mode = 'terminal', bypass = false, askFirst = true, hostName = '', command = null, resumeId = null, settingsFile = null, mcpFile = null, dropDir = null, key = null, source = null }) {
     super();
-    Object.assign(this, { cwd, mode, bypass, askFirst, hostName: cleanName(hostName), command, resumeId, settingsFile });
+    Object.assign(this, { cwd, mode, bypass, askFirst, hostName: cleanName(hostName), command, resumeId, settingsFile, mcpFile, dropDir });
+    this.source = source; // a window that is open already (attach.js), instead of a new terminal
     this.fixedKey = key;
     this.key = null;
     this.guests = new Map(); // id -> guest (approved, maybe briefly disconnected)
@@ -122,7 +125,7 @@ class Session extends EventEmitter {
     this.cols = clamp(cols, 20, 400);
     this.rows = clamp(rows, 5, 200);
     const build = Number(require('os').release().split('.')[2]) || undefined;
-    this.windowsPty = process.platform === 'win32' ? { backend: 'conpty', buildNumber: build } : undefined;
+    this.windowsPty = process.platform === 'win32' && !this.source ? { backend: 'conpty', buildNumber: build } : undefined;
 
     this.mirror = new Terminal({
       cols: this.cols, rows: this.rows, scrollback: SCROLLBACK, allowProposedApi: true, windowsPty: this.windowsPty,
@@ -135,13 +138,15 @@ class Session extends EventEmitter {
     // The mirror alone answers the program's questions to the terminal (cursor
     // position, device type, colours). Viewers stay silent; if each of them
     // answered, the program would read the extra replies as typing.
-    this.mirror.onData((d) => this._write(d));
+    // A window that is open already has a terminal of its own to answer.
+    if (!this.source) this.mirror.onData((d) => this._write(d));
 
-    const [file, args] = this.command || commandFor(this.mode, this.bypass, this);
-    this.pty = pty.spawn(file, args, {
+    const [file, args] = this.source ? [] : this.command || commandFor(this.mode, this.bypass, this);
+    this.pty = this.source || pty.spawn(file, args, {
       name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: childEnv(),
       ...(process.platform === 'win32' ? { useConpty: true, useConptyDll: true } : {}),
     });
+    this.source?.onSize((c, r) => this._sized(c, r));
     this.pty.onData((d) => this._onOutput(d));
     this.pty.onExit(({ exitCode }) => {
       this.exited = true;
@@ -193,11 +198,15 @@ class Session extends EventEmitter {
   resize(cols, rows) {
     cols = clamp(cols, 20, 400);
     rows = clamp(rows, 5, 200);
-    if (!this.pty || this.exited || (cols === this.cols && rows === this.rows)) return;
+    if (!this.pty || this.source || this.exited || (cols === this.cols && rows === this.rows)) return;
+    this.pty.resize(cols, rows);
+    this._sized(cols, rows);
+  }
+  _sized(cols, rows) {
+    if (cols === this.cols && rows === this.rows) return;
     this._flush();
     this.cols = cols;
     this.rows = rows;
-    this.pty.resize(cols, rows);
     this.mirror.write('', () => this.mirror.resize(cols, rows));
     this._broadcast({ t: 'r', cols, rows });
   }
@@ -344,9 +353,10 @@ class Session extends EventEmitter {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }).end('{"app":"cooksesh"}');
       return;
     }
+    if (this._http(req, res, name)) return;
     if (name === '/') name = '/guest.html';
     const file = path.normalize(path.join(WEB_DIR, name));
-    const allowed = /^\/(guest\.(html|js)|(termview|common|theme|screen-view)\.js|style\.css|icon\.svg|vendor\/[\w./-]+)$/.test(name) && file.startsWith(WEB_DIR + path.sep);
+    const allowed = /^\/(guest\.(html|js)|(termview|common|theme|screen-view|panels|voice|voice-worklet)\.js|style\.css|icon\.svg|vendor\/[\w./-]+)$/.test(name) && file.startsWith(WEB_DIR + path.sep);
     if (req.method !== 'GET' || !allowed) { res.writeHead(404).end(); return; }
     fs.readFile(file, (err, body) => {
       if (err) { res.writeHead(404).end(); return; }
@@ -371,7 +381,8 @@ class Session extends EventEmitter {
     if (this.wss.clients.size > MAX_CONNECTIONS) { ws.close(4008); return; }
     const helloTimer = setTimeout(() => ws.close(4002), 10_000);
     ws.on('close', () => { clearTimeout(helloTimer); this._onClose(ws); });
-    ws.on('message', (raw, binary) => {
+    ws.on('message', async (raw, binary) => {
+      if (binary && ws.bytes) { ws.bytes(raw); return; }
       let m;
       try { m = JSON.parse(raw); } catch { return; }
       if (binary || !m || typeof m !== 'object') return;
@@ -394,16 +405,20 @@ class Session extends EventEmitter {
       if (known) {
         if (known.ws) known.ws.close(4003);
         this._connect(known, ws);
-      } else if (this._gate()) {
+        return;
+      }
+      const friend = m.friend ? await this._friend(m.friend) : null;
+      if (ws.readyState !== ws.OPEN) return;
+      if (this._gate()) {
         this._send(ws, { t: 'end', reason: this._gate() });
         ws.close(4008);
-      } else if (!this.askFirst) {
-        this._admit(this._uniqueName(m.name), ws);
+      } else if (!this.askFirst || friend?.trusted) {
+        this._admit(this._uniqueName(m.name), ws, friend);
       } else {
         const id = randomKey();
         ws.requestId = id;
         const name = this._uniqueName(m.name);
-        this.requests.set(id, { id, name, ws });
+        this.requests.set(id, { id, name, ws, friend });
         this._send(ws, { t: 'wait', host: this.hostName });
         this.emit('request', name);
         this._changed();
@@ -429,6 +444,8 @@ class Session extends EventEmitter {
     if (m.t === 'i' && typeof m.d === 'string' && g.canType) this._write(m.d);
   }
   _guestGone() {}
+  _http() { return false; }
+  _friend() { return null; } // who this proof belongs to, and whether the host trusts them
   _extraSocket() { return false; }
 
   // Why nobody new may come in right now, or null.
@@ -445,8 +462,8 @@ class Session extends EventEmitter {
     for (let i = 2; ; i++) if (!taken.has(`${name} ${i}`.toLowerCase())) return `${name} ${i}`;
   }
 
-  _admit(name, ws) {
-    const g = { id: randomKey(), name, resume: randomKey(), canType: true, ws: null, pending: null };
+  _admit(name, ws, friend = null) {
+    const g = { id: randomKey(), name, resume: randomKey(), canType: true, ws: null, pending: null, friend };
     this.guests.set(g.id, g);
     this._connect(g, ws);
     this.emit('joined', name);
@@ -469,7 +486,7 @@ class Session extends EventEmitter {
     r.ws.requestId = null;
     if (allow) {
       this._changed();
-      return this._admit(r.name, r.ws);
+      return this._admit(r.name, r.ws, r.friend);
     } else {
       this._send(r.ws, { t: 'end', reason: 'declined' });
       r.ws.close(4001);
@@ -503,7 +520,7 @@ class Session extends EventEmitter {
       sharing: !!this.server,
       askFirst: this.askFirst,
       guests: [...this.guests.values()].map((g) => ({ id: g.id, name: g.name, canType: g.canType, connected: !!g.ws })),
-      requests: [...this.requests.values()].map((r) => ({ id: r.id, name: r.name })),
+      requests: [...this.requests.values()].map((r) => ({ id: r.id, name: r.name, kind: r.kind || '' })),
     };
   }
 

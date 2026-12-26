@@ -1,6 +1,6 @@
 'use strict';
 const {
-  app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerSaveBlocker, screen, shell,
+  app, BrowserWindow, Menu, systemPreferences, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, powerSaveBlocker, screen, shell,
   session: electronSession,
 } = require('electron');
 const { execFile } = require('child_process');
@@ -16,9 +16,16 @@ const { remember, newEntry, titleFrom } = require('./recents');
 const { pretty } = require('../shared/box');
 const { APP_ID, CLAUDE_HELP, SITE } = require('./config');
 const { findUpdate } = require('./update');
+const { runningChats, openConsole, ChatLog, CAN_ATTACH } = require('./attach');
+const { startPreview, answers } = require('./preview');
+const { setFriend } = require('./friends');
+const { looksSecret } = require('./activity');
+const { recap } = require('./recap');
 
 const TESTING = !!process.env.COOKSESH_DATA; // a separate profile, and no questions asked through system dialogs
 
+const MAC = process.platform === 'darwin';
+const ICON = path.join(__dirname, '..', 'web', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const THEMES = ['light', 'dark', 'system'];
 const MODES = ['claude', 'claude-resume', 'terminal'];
 const windows = new Map(); // webContents id -> ctx: the window and its session
@@ -28,6 +35,8 @@ const detached = new Map(); // the same, for terminals in a window of their own
 
 function parseArgs(argv, workingDir) {
   const value = (name) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const attach = Number(value('attach')); // share a chat that is open in another window
+  if (Number.isInteger(attach) && attach > 0) return { attach };
   const mode = value('mode');
   if (!MODES.includes(mode)) return null;
   return { mode, bypass: argv.includes('--bypass'), cwd: path.resolve(workingDir, value('cwd') || '.') };
@@ -41,7 +50,7 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
   const defaults = {
     cwd: os.homedir(), mode: 'claude', bypass: false, askFirst: true, defaultRole: 'view', theme: 'light',
-    name: os.userInfo().username, fontSize: 15, sounds: true, notify: true, updates: true, recents: [], window: null,
+    name: os.userInfo().username, fontSize: 15, sounds: true, notify: true, done: true, updates: true, shareChanges: true, friends: [], recents: [], window: null,
   };
   try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { return defaults; }
 }
@@ -66,9 +75,10 @@ function makeWindow(size, page, query = {}) {
   const terminal = page === 'detached.html'; // dark in both looks
   const win = new BrowserWindow({
     ...size, show: false, backgroundColor: terminal ? '#191a1e' : dark ? '#141518' : '#f6f6f3',
-    title: 'CookSesh', icon: path.join(__dirname, '..', 'web', 'icon.ico'),
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { height: BAR_HEIGHT[page], ...(terminal ? { color: '#212226', symbolColor: '#e7e7e9' } : dark ? { color: '#1f2024', symbolColor: '#f1f0ec' } : { color: '#ffffff', symbolColor: '#22231f' }) },
+    title: 'CookSesh', icon: ICON,
+    titleBarStyle: MAC ? 'hiddenInset' : 'hidden', // on a Mac the three buttons sit at the left
+    ...(MAC ? { trafficLightPosition: { x: 16, y: BAR_HEIGHT[page] / 2 - 7 } } : {}),
+    titleBarOverlay: MAC ? false : { height: BAR_HEIGHT[page], ...(terminal ? { color: '#212226', symbolColor: '#e7e7e9' } : dark ? { color: '#1f2024', symbolColor: '#f1f0ec' } : { color: '#ffffff', symbolColor: '#22231f' }) },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       backgroundThrottling: false,
@@ -82,7 +92,7 @@ function makeWindow(size, page, query = {}) {
 ipcMain.on('bar', (e, colors) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (!win || e.senderFrame !== e.sender.mainFrame || !(windows.has(e.sender.id) || detached.has(e.sender.id))) return;
-  if (!isColor(colors?.color) || !isColor(colors?.symbol)) return;
+  if (MAC || !isColor(colors?.color) || !isColor(colors?.symbol)) return;
   const page = detached.has(e.sender.id) ? 'detached.html' : 'host.html';
   try { win.setTitleBarOverlay({ color: colors.color, symbolColor: colors.symbol, height: BAR_HEIGHT[page] }); } catch { /* not on this system */ }
 });
@@ -102,7 +112,7 @@ function lastBounds() {
 
 function openWindow(options) {
   const win = makeWindow({ ...lastBounds(), minWidth: 940, minHeight: 600 }, 'host.html');
-  const ctx = { win, options, session: null, tunnel: null, live: 'off', error: '', entry: null, room: null, hooks: null, term: win, away: null };
+  const ctx = { win, options, session: null, tunnel: null, live: 'off', error: '', entry: null, room: null, hooks: null, term: win, away: null, log: null, preview: null };
   const id = win.webContents.id;
   windows.set(id, ctx);
 
@@ -140,7 +150,7 @@ function syncTray() {
   const away = putAway();
   if (!away.length) { tray?.destroy(); tray = null; return; }
   if (!tray) {
-    tray = new Tray(path.join(__dirname, '..', 'web', 'icon.ico'));
+    tray = new Tray(MAC ? nativeImage.createFromPath(ICON).resize({ width: 18, height: 18 }) : ICON);
     tray.on('click', showPutAway);
   }
   const nameOf = (c) => c.win.getTitle().replace(/ - CookSesh$/, '');
@@ -168,7 +178,7 @@ function nudge(ctx, title, body) {
   if (BrowserWindow.getFocusedWindow()) return;
   for (const w of [ctx.win, ctx.away]) if (w && !w.isDestroyed()) w.flashFrame(true);
   if (!loadSettings().notify || !Notification.isSupported()) return;
-  const n = new Notification({ title, body, silent: true, icon: path.join(__dirname, '..', 'web', 'icon.ico') });
+  const n = new Notification({ title, body, silent: true, icon: ICON });
   toasts.add(n);
   const done = () => toasts.delete(n);
   n.on('click', () => {
@@ -230,7 +240,10 @@ function pushState(ctx) {
 }
 
 function endSession(ctx) {
+  stopPreview(ctx);
   closeTunnel(ctx);
+  ctx.log?.close();
+  ctx.log = null;
   ctx.session?.dispose();
   ctx.hooks?.close();
   ctx.session = ctx.hooks = ctx.entry = ctx.room = null;
@@ -246,6 +259,7 @@ async function useRoom(ctx, room) {
   ctx.direct = null;
   ctx.session.fixedKey = room.pass;
   if (ctx.session.key) ctx.session.key = room.pass;
+  ctx.session.where = ctx.live === 'on' ? { id: room.id, url: ctx.url } : null;
   ctx.session.invite = linkFor(room);
   saveEntry(ctx, { room });
   ctx.qr = await QRCode.toDataURL(linkFor(room), { margin: 1, width: 360, color: { dark: '#22231f', light: '#ffffff' } });
@@ -289,6 +303,7 @@ async function startSharing(ctx, tries = 0) {
       ctx.tunnel = null;
       startSharing(ctx); // a new address behind the same link
     });
+    session.where = { id: ctx.room.id, url };
     await announceLive(ctx, url);
     if (!current()) return;
     ctx.live = 'on';
@@ -346,6 +361,7 @@ function closeTunnel(ctx) {
 const tunnels = new Set();
 
 function stopSharing(ctx) {
+  stopPreview(ctx);
   closeTunnel(ctx);
   ctx.session?.stopSharing('stopped');
   pushState(ctx);
@@ -361,6 +377,48 @@ async function newLink(ctx) {
   if (wasLive) await announceLive(ctx, ctx.url); else await announce(ctx, null).catch(() => {});
   pushState(ctx);
 }
+
+// ---------- live preview: a local web page of the host, for the guests ----------
+
+async function openPreview(ctx, port) {
+  port = Number(port);
+  if (!ctx.session || !(Number.isInteger(port) && port > 0 && port < 65536)) return;
+  stopPreview(ctx);
+  const p = ctx.preview = { tunnel: newTunnel(), proxy: null };
+  const show = (live, more = {}) => { if (ctx.preview === p) ctx.session?.setPreview({ port, live, url: '', error: '', ...more }); };
+  show('starting');
+  try {
+    p.proxy = await startPreview(port, { secure: !TESTING });
+    if (ctx.preview !== p) { p.proxy.close(); return; }
+    const url = await p.tunnel.open(p.proxy.port);
+    if (ctx.preview !== p) return;
+    p.tunnel.on('lost', () => { if (ctx.preview === p) openPreview(ctx, port); });
+    show('on', { url: p.proxy.entry(url) });
+  } catch (e) {
+    p.tunnel.close();
+    p.proxy?.close();
+    show('error', { error: e.message });
+  }
+}
+function stopPreview(ctx) {
+  const p = ctx.preview;
+  if (!p) return;
+  ctx.preview = null;
+  p.proxy?.close();
+  tunnels.add(p.tunnel);
+  finish(p.tunnel.closeSoon().then(() => tunnels.delete(p.tunnel)));
+  ctx.session?.setPreview(null);
+}
+listen('preview', (ctx, port) => (port ? openPreview(ctx, port) : stopPreview(ctx)));
+// Pages this computer is serving: the ones the terminal mentioned first, then the usual ports.
+handle('ports', async (ctx) => {
+  if (!ctx.session) return [];
+  const seen = [...ctx.session.transcript().matchAll(/(?:localhost|127\.0\.0\.1|\[::1?\]|0\.0\.0\.0):(\d{2,5})/g)].map((m) => Number(m[1])).reverse();
+  const mine = new Set([ctx.session.port, ctx.hooks && Number(new URL(ctx.hooks.url).port), ctx.preview?.proxy?.port]);
+  const list = [...new Set([...seen, 3000, 5173, 8080, 8000, 4200, 4321, 5000, 3001])].filter((p) => p > 0 && p < 65536 && !mine.has(p)).slice(0, 16);
+  const up = await Promise.all(list.map(answers));
+  return list.filter((_, i) => up[i]);
+});
 
 // ---------- recent sessions ----------
 
@@ -406,7 +464,7 @@ function listen(channel, fn) {
   });
 }
 
-handle('init', (ctx) => ({ settings: forWindow(loadSettings()), autoStart: ctx.options, claude: !!ctx.session?.isClaude, version: app.getVersion(), update, site: SITE }));
+handle('init', (ctx) => ({ settings: forWindow(loadSettings()), autoStart: ctx.options, claude: !!ctx.session?.isClaude, attached: !!ctx.attached, version: app.getVersion(), update, site: SITE }));
 ipcMain.handle('attach', (e, grid) => { const ctx = ctxOf(e, 'attach'); if (ctx) attach(ctx, grid, BrowserWindow.fromWebContents(e.sender)); });
 listen('detach', detach);
 listen('dock', (ctx) => ctx.away?.close());
@@ -425,7 +483,7 @@ handle('folder-of', (_ctx, dropped) => {
 
 // Looks for Claude Code the way the terminal will. Only a clear "not found" counts.
 function hasClaude() {
-  if (process.platform !== 'win32') return Promise.resolve(true);
+  if (process.platform !== 'win32') return new Promise((resolve) => execFile(process.env.SHELL || '/bin/zsh', ['-l', '-i', '-c', 'command -v claude'], { timeout: 8000 }, (err, out) => resolve(!err || !!String(out).trim() || err.killed)));
   const where = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe');
   return new Promise((resolve) => execFile(where, ['claude'], { windowsHide: true, timeout: 5000 }, (err) => resolve(!err || err.code !== 1)));
 }
@@ -439,6 +497,14 @@ handle('start', async (ctx, o) => {
 // What would be started, or why it can't be.
 async function planFor(o) {
   const settings = loadSettings();
+  if (o?.attach) {
+    const chat = (await runningChats()).find((c) => c.pid === Number(o.attach));
+    if (!chat) return { error: 'That chat is not open any more.' };
+    const open = [...windows.values()].find((c) => c.attached === chat.pid && c.session && !c.session.exited);
+    if (open) { showWindow(open.win); return { error: 'That chat is already being shared in another window.' }; }
+    if (!CAN_ATTACH) return { error: 'Sharing a window that is already open works on Windows only.' };
+    return { settings, chat, want: {}, mode: 'claude', cwd: isFolder(chat.cwd) ? chat.cwd : os.homedir(), bypass: false };
+  }
   const recent = o?.recent ? settings.recents.find((e) => e.id === o.recent) : null;
   if (o?.recent && !recent) return { error: 'That session is no longer in the list.' };
   if (recent && findOpen(recent.id)) { showWindow(findOpen(recent.id).win); return { error: 'That session is already open in another window.' }; }
@@ -457,14 +523,28 @@ handle('check', async (_ctx, o) => { const plan = await planFor(o); return plan.
 async function startSession(ctx, o) {
   const plan = await planFor(o);
   if (plan.error) return { error: plan.error, help: plan.help };
-  const { settings, recent, want, mode, cwd, bypass } = plan;
+  const { settings, recent, want, mode, cwd, bypass, chat } = plan;
+  let source = null;
+  if (chat) {
+    try { source = await openConsole(chat.pid, { admin: !!o.admin }); } catch (e) {
+      return e.kind === 'denied' ? { error: 'That window runs as administrator, so Windows has to ask you before CookSesh may share it.', admin: true } : { error: e.message };
+    }
+    o = { ...o, cols: source.cols, rows: source.rows };
+  }
 
-  const hooks = mode === 'terminal' ? null : await startHooks(app.getPath('userData'), (e) => ctx.session?.claudeEvent(e)).catch(() => null);
+  const hooks = mode === 'terminal' || chat ? null : await startHooks(app.getPath('userData'), (e) => ctx.session?.claudeEvent(e), (name, args) => {
+    if (!ctx.session) throw new Error('The session is over.');
+    return ctx.session.claudes.call('host', name, args);
+  }).catch(() => null);
+  // Pictures guests attach. Emptied when the session ends (room.js).
+  const dropDir = path.join(app.getPath('userData'), 'pictures');
+  try { fs.mkdirSync(dropDir, { recursive: true }); } catch { /* prompts still work, without pictures */ }
   let session;
   try {
     session = new Room({
       cwd, mode, bypass, askFirst: settings.askFirst, defaultRole: settings.defaultRole, hostName: settings.name,
-      resumeId: recent?.sessionId, settingsFile: hooks?.file,
+      resumeId: recent?.sessionId, settingsFile: hooks?.file, mcpFile: hooks?.mcpFile,
+      dropDir: mode === 'terminal' ? null : dropDir, source, friends: settings.friends, shareChanges: settings.shareChanges,
     });
     session.on('host', (m) => send(ctx, 'term', m, ctx.term));
     session.on('state', () => pushState(ctx));
@@ -473,6 +553,15 @@ async function startSession(ctx, o) {
       if (list.some((m) => !m.sys && m.from !== 'host') && !BrowserWindow.getFocusedWindow()) ctx.win.flashFrame(true);
     });
     session.on('note', (text) => { sendBoth(ctx, 'note', text); nudge(ctx, text, 'Open CookSesh to answer.'); });
+    session.on('feed', (m) => send(ctx, 'feed', m));
+    session.on('done', (m) => {
+      if (!loadSettings().done) return;
+      sendBoth(ctx, 'done', m);
+      nudge(ctx, 'Claude is done', m.text || `It worked for ${m.secs} seconds.`);
+    });
+    session.on('voice', (packet) => send(ctx, 'voice', packet));
+    session.on('friend', (f, on) => saveSettings({ friends: session.friends = setFriend(loadSettings().friends, f, on) }));
+    session.on('preview', (port) => openPreview(ctx, port));
     session.on('react', (m) => sendBoth(ctx, 'react', m));
     session.on('ping', (m) => sendBoth(ctx, 'ping', m));
     session.on('prompt', (p) => onPrompt(ctx, p));
@@ -483,26 +572,32 @@ async function startSession(ctx, o) {
     session.start(o.cols, o.rows);
   } catch (e) {
     session?.dispose();
+    source?.kill();
     hooks?.close();
     return { error: `Could not start the terminal: ${e.message}` };
   }
   ctx.session = session;
   ctx.hooks = hooks;
   ctx.term = ctx.win;
-  ctx.entry = newEntry({ ...want, cwd, mode, bypass });
+  ctx.attached = chat?.pid || null;
+  if (chat) {
+    ctx.log = new ChatLog(chat.pid, (e) => { if (ctx.session === session) session.claudeEvent(e); });
+    ctx.entry = null; // it stays that window's chat, so it is not offered again from the start screen
+  } else ctx.entry = newEntry({ ...want, cwd, mode, bypass });
   if (recent) ctx.entry.id = recent.id;
   // Choices made on the start screen are remembered; right-click launches are not.
-  if (!ctx.options && !recent) saveSettings({ cwd, mode, bypass });
-  const name = path.basename(cwd) || cwd;
+  if (!ctx.options && !recent && !chat) saveSettings({ cwd, mode, bypass });
+  const name = chat?.name || path.basename(cwd) || cwd;
   ctx.win.setTitle(`${name} - CookSesh`);
   session.attachHost();
   // Two chats from one window can share a saved room; only one may use it at a time.
   const taken = [...windows.values()].some((c) => c !== ctx && c.room && c.room.id === recent?.room?.id);
   await useRoom(ctx, (!taken && recent?.room) || newRoom());
   startSharing(ctx);
-  return { ok: true, name, mode, hostName: settings.name };
+  return { ok: true, name, mode, hostName: settings.name, attached: !!chat };
 }
 
+handle('running', runningChats);
 handle('new-session', (ctx) => { endSession(ctx); ctx.options = null; ctx.win.setTitle('CookSesh'); });
 listen('new-window', () => openWindow(null));
 // The answer to "closing": put the window in the tray, or end the session.
@@ -528,13 +623,69 @@ listen('resize', (ctx, cols, rows) => ctx.session?.resize(cols, rows));
 
 // Everything the host can decide about the room.
 const ROOM_ACTIONS = new Set(['answer', 'removeGuest', 'setRole', 'giveKeyboard', 'takeKeyboard', 'denyAsk', 'setPaused', 'setLocked',
-  'resolveSuggestion', 'dropPrompt', 'nextTurn', 'hostChat', 'hostReact', 'hostPing', 'startScreen', 'stopScreen']);
+  'resolveSuggestion', 'dropPrompt', 'nextTurn', 'hostChat', 'hostReact', 'hostPing', 'startScreen', 'stopScreen',
+  'trust', 'removeFile', 'resolveOffer', 'setShareChanges', 'decideMessage', 'setClaudeAuto', 'setClaudesPaused', 'claudesGoOn', 'removeClaude', 'hostNote', 'dropNote',
+  'hostVoice', 'hostMute', 'dropVoice']);
 ipcMain.on('room', (e, action, ...args) => {
   const ctx = ctxOf(e, 'room');
   if (!ctx?.session || !ROOM_ACTIONS.has(action)) return;
   if (detached.has(e.sender.id) && !DETACHED_ROOM.has(action)) return;
   ctx.session[action](...args);
 });
+listen('voice-piece', (ctx, data) => ctx.session?.voice.say('host', new Uint8Array(data)));
+handle('mic', () => (MAC ? systemPreferences.askForMediaAccess('microphone') : true));
+handle('feed', (ctx) => ctx.session?.feed());
+handle('picture', async (ctx, id) => {
+  const p = ctx.session?.images.get(id);
+  if (!p) return null;
+  const body = await fs.promises.readFile(p.path).catch(() => null);
+  return body && `data:image/${path.extname(p.path).slice(1).replace('jpg', 'jpeg')};base64,${body.toString('base64')}`;
+});
+
+// ---------- files for the guests ----------
+
+const addFiles = (ctx, paths) => {
+  const failed = [];
+  for (const p of paths.slice(0, 20)) { try { ctx.session.addFile(p); } catch (e) { failed.push(e.message); } }
+  return { added: paths.length - failed.length, error: failed[0] || '' };
+};
+// What Claude wrote in this session and the guests can't download yet, newest first.
+handle('made', (ctx) => {
+  const s = ctx.session;
+  if (!s) return [];
+  const shared = new Set(s.files.map((f) => f.path));
+  return [...s.activity.touched].reverse().filter(([p]) => !shared.has(path.resolve(p)) && fs.existsSync(p)).slice(0, 30)
+    .map(([p, at]) => ({ path: p, name: s.activity._name(p), at, secret: looksSecret(p) }));
+});
+handle('share-files', async (ctx, paths) => {
+  if (!ctx.session) return null;
+  if (!Array.isArray(paths)) {
+    const r = await dialog.showOpenDialog(ctx.win, { title: 'Share files with your guests', properties: ['openFile', 'multiSelections'], defaultPath: ctx.session.cwd });
+    if (r.canceled) return null;
+    paths = r.filePaths;
+  }
+  return addFiles(ctx, paths.filter((p) => typeof p === 'string'));
+});
+handle('is-secret', (_ctx, paths) => (Array.isArray(paths) ? paths : []).filter((p) => looksSecret(String(p))).map((p) => path.basename(p)));
+
+handle('save-recap', async (ctx, forGuests) => {
+  const s = ctx.session;
+  if (!s) return null;
+  const title = ctx.win.getTitle().replace(/ - CookSesh$/, '');
+  const text = recap({
+    title, startedAt: s.startedAt, people: s.everyone(), turns: s.activity.turns, changes: s.activity.changes, files: s.files, notes: s.claudes.notes, talk: s.claudes.talk, chat: s.chat,
+  });
+  const name = `${title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'sesh'} recap ${new Date().toLocaleString('sv').slice(0, 16).replace(':', '.')}.md`;
+  let file;
+  if (forGuests || TESTING) {
+    const dir = path.join(app.getPath('userData'), 'recaps');
+    await fs.promises.mkdir(dir, { recursive: true });
+    file = path.join(dir, name);
+  } else file = (await dialog.showSaveDialog(ctx.win, { title: 'Save the recap', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Markdown', extensions: ['md'] }] })).filePath;
+  if (!file) return null;
+  try { await fs.promises.writeFile(file, text); if (forGuests) s.addFile(file); return { file }; } catch (e) { return { error: e.message }; }
+});
+
 listen('screen-frame', (ctx, key, time, data) => ctx.session?.screenFrame(!!key, Number(time), new Uint8Array(data)));
 
 listen('save', (ctx, patch) => {
@@ -544,7 +695,12 @@ listen('save', (ctx, patch) => {
   if (typeof patch?.name === 'string' && patch.name.trim()) clean.name = patch.name.trim().slice(0, 40);
   if (THEMES.includes(patch?.theme)) nativeTheme.themeSource = clean.theme = patch.theme; // every window follows
   if (patch?.fontSize) clean.fontSize = Math.max(8, Math.min(32, Number(patch.fontSize) || 15));
-  for (const k of ['sounds', 'notify', 'updates']) if (typeof patch?.[k] === 'boolean') clean[k] = patch[k];
+  for (const k of ['sounds', 'notify', 'updates', 'done']) if (typeof patch?.[k] === 'boolean') clean[k] = patch[k];
+  if (typeof patch?.shareChanges === 'boolean') { clean.shareChanges = patch.shareChanges; ctx.session?.setShareChanges(patch.shareChanges); }
+  if (typeof patch?.forget === 'string') {
+    clean.friends = loadSettings().friends.filter((f) => f.key !== patch.forget);
+    for (const c of windows.values()) if (c.session) { c.session.friends = clean.friends; for (const g of c.session.guests.values()) if (g.friend?.key === patch.forget) g.friend.trusted = false; pushState(c); }
+  }
   saveSettings(clean);
 });
 listen('share', (ctx, on) => (on ? startSharing(ctx) : stopSharing(ctx)));
@@ -610,7 +766,9 @@ if (!app.requestSingleInstanceLock({ launch })) {
     else openWindow(data?.launch || null);
   });
   app.on('before-quit', () => { quitting = true; });
-  Menu.setApplicationMenu(null);
+  // A Mac needs its menu bar, or copy and paste have no keys.
+  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
+  app.on('activate', () => { if (putAway().length) showPutAway(); else if (!windows.size) openWindow(null); });
   app.whenReady().then(() => {
     const { theme } = loadSettings();
     nativeTheme.themeSource = THEMES.includes(theme) ? theme : 'light';

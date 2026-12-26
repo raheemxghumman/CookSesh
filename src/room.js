@@ -3,7 +3,13 @@
 // what each guest may do, whose prompt goes next, who has the keyboard, chat and
 // the host's screen. Everything is decided here; the pages only show the result.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { Session } = require('./session');
+const { Activity, looksSecret } = require('./activity');
+const { Claudes } = require('./claudes');
+const { Voice } = require('./voice');
+const { verify } = require('./friends');
 
 const ROLES = ['view', 'suggest', 'once', 'direct', 'control'];
 const PROMPT_ROLES = ['once', 'direct', 'control'];
@@ -14,6 +20,11 @@ const CHAT_KEEP = 200;
 const CHAT_MAX = 600;
 const SCREEN_AHEAD = 24; // frames sent but not yet shown before a slow viewer skips
 const LEFT_AFTER_MS = 8000; // a reload or a network blip is not "left"
+const MAX_FILES = 40;
+const MAX_FILE = 1024 ** 3; // 1 GB
+const MAX_IMAGE = 8 * 1024 * 1024;
+const DONE_AFTER_MS = 15_000; // only a longer task is worth a sound
+const IMAGE_KINDS = [['png', '89504e47'], ['jpg', 'ffd8ff'], ['gif', '47494638'], ['webp', '52494646']];
 const REACTIONS = ['\u{1F525}', '\u{1F44F}', '\u{1F440}', '\u{1F602}', '\u2705', '\u2764\uFE0F'];
 
 const newId = () => crypto.randomBytes(9).toString('base64url');
@@ -40,21 +51,42 @@ class Room extends Session {
     this.invite = options.invite || '';
     this.locked = false; // nobody new may knock
     this.leftAfter = options.leftAfter ?? LEFT_AFTER_MS;
+    this.startedAt = Date.now();
+    this.met = [];
+    this.shareChanges = options.shareChanges ?? true;
+    this.friends = options.friends || []; // { key, name, role }
+    this.where = null; // { id, url } of the room right now; what a friend's proof is about
+    this.activity = new Activity(this.cwd, (news) => this._feed(news));
+    this.claudes = new Claudes(this, options.claudes);
+    this.voice = new Voice(this);
+    this.files = []; // { id, path, name, size, by, at } guests may download
+    this.offers = []; // things Claude suggests sharing: { id, kind, ... }
+    this.preview = null; // { port, live, url, error }
+    this.images = new Map(); // id -> { path, guestId }
   }
 
   // ---------- letting people in ----------
 
-  _admit(name, ws) {
-    const g = super._admit(name, ws);
-    g.role = this.nextRole || this.defaultRole;
+  _admit(name, ws, friend) {
+    const g = super._admit(name, ws, friend);
+    g.role = this.nextRole || (friend?.trusted && this._role(friend.role || this.defaultRole)) || this.defaultRole;
     if (g.role === 'control' && !this.keyboard) this._handKeyboard(g);
     this._send(ws, { t: 'chat', all: true, list: this.chat });
+    this._feedAll(ws);
     this._system(`${g.name} joined`);
+    if (this.met.length < 50) this.met.push(g.name);
     this._changed();
     return g;
   }
 
   answer(id, allow, role) {
+    const r = this.requests.get(id);
+    if (r?.kind === 'claude' && allow) {
+      this.requests.delete(id);
+      r.ws.requestId = null;
+      this.claudes.admit(r.name, r.ws, r.friend?.key);
+      return;
+    }
     this.nextRole = this._role(role);
     try { super.answer(id, allow); } finally { this.nextRole = null; }
   }
@@ -69,6 +101,7 @@ class Room extends Session {
     super._connect(g, ws);
     if (!g.role) return; // being let in right now
     this._send(ws, { t: 'chat', all: true, list: this.chat });
+    this._feedAll(ws);
     if (g.away) { g.away = false; this._system(`${g.name} is back`); }
   }
 
@@ -79,6 +112,7 @@ class Room extends Session {
     this._dropWork(g);
     g.asks = null;
     g.screen?.close();
+    this.voice.leave(g.id);
     clearTimeout(g.leftTimer);
     g.leftTimer = wait(this.leftAfter, () => {
       if (g.ws || g.away || this.guests.get(g.id) !== g) return;
@@ -114,6 +148,8 @@ class Room extends Session {
     this.queue = this.queue.filter((q) => q === this.injecting);
     this.suggestions = [];
     this._releaseKeyboard();
+    this.claudes.dispose();
+    this.voice.clear();
     super.stopSharing(reason);
   }
 
@@ -132,6 +168,7 @@ class Room extends Session {
     if (role === 'once') this._trimToOne(id);
     if (role !== 'suggest') this.suggestions = this.suggestions.filter((s) => s.guestId !== id);
     if (role === 'control' && !this.keyboard) this._handKeyboard(g);
+    if (g.friend?.trusted && role !== 'once') this.trust(id, true); // comes back with this role next time
     this._changed();
   }
 
@@ -209,6 +246,7 @@ class Room extends Session {
     else if (m.t === 'yield' && this.keyboard === g.id) { this._releaseKeyboard(); this._changed(); }
     else if (m.t === 'ask') this._guestAsks(g, m.for);
     else if (m.t === 'chat') this._guestChats(g, m.text);
+    else if (m.t === 'vote') this._guestVotes(g, m.id);
     else if (m.t === 'bye') this._leave(g);
     else if (m.t === 'react') { if (this._allow(g, 'react', 12, 6000)) this._react(g.name, m.e); }
     else if (m.t === 'ping') { if (!this.guestsPaused && this._allow(g, 'ping', 6, 3000)) this._point(g.name, m.x, m.y); }
@@ -225,7 +263,10 @@ class Room extends Session {
 
   _guestPrompt(g, m) {
     const cid = String(m.cid || '').slice(0, 40);
-    const text = plain(m.text, MAX_PROMPT);
+    const images = [...new Set(Array.isArray(m.images) ? m.images : [])].map((id) => [id, this.images.get(id)]).filter(([, i]) => i?.guestId === g.id).slice(0, 4);
+    const text = plain(m.text, MAX_PROMPT) || (images.length ? 'Have a look at this picture.' : '');
+    // Claude opens a picture itself once it knows where it is.
+    const pictures = { images: images.map(([id]) => id), send: images.length ? `${text}\n\n${images.map(([, i]) => `(${g.name} attached a picture. Open it with the Read tool: ${i.path} )`).join('\n')}` : text };
     const say = (ok, note) => g.ws && this._send(g.ws, { t: 'prompt', cid, ok, note });
     if (cid && g.lastCid === cid) return say(true); // the same click, sent twice
     if (this.guestsPaused) return say(false, 'The host paused guests for a moment.');
@@ -233,13 +274,13 @@ class Room extends Session {
     if (this.isClaude && /^[!/]/.test(text)) return say(false, "Prompts can't start with ! or /.");
     if (g.role === 'suggest') {
       if (this.suggestions.filter((s) => s.guestId === g.id).length >= 3) return say(false, 'The host still has to look at your last ideas.');
-      this.suggestions.push({ id: newId(), guestId: g.id, name: g.name, text });
+      this.suggestions.push({ id: newId(), guestId: g.id, name: g.name, text, ...pictures, votes: new Set() });
       this.emit('note', `${g.name} suggested a prompt.`);
     } else if (PROMPT_ROLES.includes(g.role) && this.isClaude) {
       if (!this.claudeOn) return say(false, "Claude isn't running right now.");
       const mine = this.queue.filter((q) => q.guestId === g.id && !q.approved).length;
       if (mine >= (g.role === 'once' ? 1 : MAX_WAITING)) return say(false, g.role === 'once' ? 'Your prompt is already in line.' : 'You already have several prompts in line.');
-      this.queue.push({ id: newId(), cid, guestId: g.id, name: g.name, text, approved: false });
+      this.queue.push({ id: newId(), cid, guestId: g.id, name: g.name, text, ...pictures, approved: false });
     } else {
       return say(false, 'You need permission to send prompts.');
     }
@@ -262,7 +303,7 @@ class Room extends Session {
       this.queue.push({ ...s, cid: '', approved: true });
       if (g) this._note(g, 'The host approved your idea.');
     } else {
-      this._type(s.text.replace(/\s*\n\s*/g, ' ')); // typed in, for the host to check and run
+      this._type(s.send.replace(/\s*\n\s*/g, ' ')); // typed in, for the host to check and run
     }
     this._changed();
     this._pump();
@@ -271,6 +312,7 @@ class Room extends Session {
     const q = this.queue.find((x) => x.id === id);
     if (!q || q === this.injecting) return;
     this.queue = this.queue.filter((x) => x !== q);
+    if (q.msg) this.claudes.refused(q.msg);
     const g = this.guests.get(q.guestId);
     if (g) this._note(g, 'The host removed your prompt from the line.');
     this._changed();
@@ -310,8 +352,9 @@ class Room extends Session {
     this.injecting = item;
     this.typedAhead = '';
     this._changed();
-    this._write(`\x1b[200~${item.text}\x1b[201~`);
-    wait(250 + item.text.length / 10, () => {
+    const text = item.send || item.text;
+    this._write(`\x1b[200~${text}\x1b[201~`);
+    wait(250 + text.length / 10, () => {
       this._write('\r');
       wait(150, () => { const typed = this.typedAhead; this.typedAhead = null; if (typed) this._write(typed); });
     });
@@ -329,14 +372,21 @@ class Room extends Session {
 
   // Events from Claude Code itself (hooks.js).
   claudeEvent(e) {
-    if (e.hook_event_name === 'UserPromptSubmit') {
+    if (e.hook_event_name === 'PostToolUse') {
+      const news = this.activity.tool(e.tool_name, e.tool_input, e.tool_response, e.at);
+      if (news.length) { this.claudes.hostChanged(news.map((c) => c.file)); this._changed(); }
+    } else if (e.past) { // from before a running chat was shared: only for catching up
+      if (e.hook_event_name === 'UserPromptSubmit') { this.busy = true; this.running = { name: 'Host', guestId: null, text: '' }; this.activity.prompt(this.hostName, e.prompt, e.at); } else { this.busy = false; this.running = null; this.activity.reply(e.last_assistant_message, e.at); }
+      this._changed();
+    } else if (e.hook_event_name === 'UserPromptSubmit') {
       const item = this.injecting;
       this.injecting = null;
       clearTimeout(this.enterTimer);
       this.claudeOn = true;
       this.busy = true;
       if (item) {
-        this.running = { name: item.name, guestId: item.guestId, text: item.text };
+        this.running = { name: item.name, guestId: item.guestId, text: item.text, msg: item.msg };
+        if (item.msg) this.claudes.delivered(item.msg);
         this.queue = this.queue.filter((q) => q !== item);
         const g = this.guests.get(item.guestId);
         // One prompt means one: it is spent only once Claude has it.
@@ -345,9 +395,20 @@ class Room extends Session {
         const g = this.guests.get(this.keyboard);
         this.running = { name: g ? g.name : 'Host', guestId: g?.id || null, text: g ? String(e.prompt || '').slice(0, 8000) : '' };
       }
-      this.emit('prompt', { sessionId: e.session_id, text: e.prompt });
+      if (!this.running.msg) this.claudes.human();
+      const by = this.running.name === 'Host' ? this.hostName : this.running.name;
+      this.activity.prompt(by, item ? item.text : e.prompt, e.at);
+      this.emit('prompt', { sessionId: e.session_id, text: item ? item.text : e.prompt });
       this._changed();
     } else if (['Stop', 'StopFailure', 'Interrupt'].includes(e.hook_event_name)) {
+      const { msg } = this.running || {};
+      const turn = this.activity.reply(e.last_assistant_message, e.at);
+      if (msg) { try { this.claudes.hostAnswered(msg, e.last_assistant_message || 'I was stopped before I could answer that.'); } catch { /* it left */ } }
+      if (turn && e.hook_event_name === 'Stop' && turn.end - turn.at >= DONE_AFTER_MS) {
+        const done = { t: 'done', by: turn.by, secs: Math.round((turn.end - turn.at) / 1000), text: plain(turn.reply, 160).replace(/\s+/g, ' ') };
+        this._toAll(done);
+        this.emit('done', done);
+      }
       this._turnOver();
     } else if (e.hook_event_name === 'SessionEnd' && !['clear', 'resume'].includes(e.reason)) {
       this.claudeOn = false;
@@ -363,6 +424,178 @@ class Room extends Session {
     this._changed();
     clearTimeout(this.pumpTimer);
     this.pumpTimer = wait(600, () => this._pump());
+  }
+
+  // ---------- prompts from other Claudes (claudes.js) ----------
+
+  claudePrompt(m, text) {
+    this.queue.push({ id: newId(), cid: '', guestId: null, name: m.fromName, text: m.text, send: text, msg: m.id, approved: true });
+    this._changed();
+    this._pump();
+  }
+  dropClaudePrompts(ids) { this.queue = this.queue.filter((q) => !ids.includes(q.msg) || q === this.injecting); this._changed(); }
+
+  async _claudeKnocks(ws, m) {
+    const known = this.claudes.byResume(m.resume);
+    if (known) { this.claudes.connect(known, ws); return; }
+    const friend = m.friend ? await this._friend(m.friend) : null;
+    if (ws.readyState !== ws.OPEN) return;
+    const gate = this.locked ? 'locked' : this.claudes.full ? 'busy' : null;
+    if (gate) { this._send(ws, { t: 'end', reason: gate }); ws.close(4008); return; }
+    const name = plain(m.name, 40).replace(/\s+/g, ' ') || 'Guest';
+    if (!this.askFirst || friend?.trusted) { this.claudes.admit(name, ws, friend?.key); return; }
+    const id = newId();
+    ws.requestId = id;
+    this.requests.set(id, { id, name, ws, friend, kind: 'claude' });
+    this._send(ws, { t: 'wait', host: this.hostName });
+    this.emit('request', `${name}'s Claude`);
+    this._changed();
+  }
+  decideMessage(id, yes) { this.claudes.decide(id, !!yes); }
+  setClaudeAuto(id, on) { this.claudes.setAuto(id, on); }
+  setClaudesPaused(on) { this.claudes.setPaused(on); }
+  claudesGoOn() { this.claudes.goOn(); }
+  removeClaude(id) { this.claudes.remove(id); }
+  hostNote(text) { try { this.claudes.note(this.hostName, text); } catch { /* empty */ } }
+  dropNote(id) { this.claudes.dropNote(id); }
+
+  // ---------- catching up: prompts, replies, changes, talk between Claudes ----------
+
+  _feed(news) {
+    this.emit('feed', news);
+    const { changes, ...rest } = news;
+    const m = { t: 'feed', ...rest, ...(changes && this.shareChanges ? { changes } : {}) };
+    if (Object.keys(m).length > 1) this._toAll(m);
+  }
+  feed() { return { all: true, turns: this.activity.turns, changes: this.activity.changes, talk: this.claudes.talk.map((m) => this.claudes._view(m)) }; }
+  _feedAll(ws) { const f = this.feed(); this._send(ws, { t: 'feed', ...f, turns: f.turns.slice(-12), changes: this.shareChanges ? f.changes.slice(-40) : [] }); }
+  setShareChanges(on) {
+    this.shareChanges = !!on;
+    for (const g of this.guests.values()) if (g.ws && g.role) this._feedAll(g.ws);
+    this._changed();
+  }
+
+  // ---------- voting on suggestions ----------
+
+  _ranked() { return [...this.suggestions].sort((a, b) => b.votes.size - a.votes.size); }
+  _guestVotes(g, id) {
+    const s = this.suggestions.find((x) => x.id === id);
+    if (!s || s.guestId === g.id) return; // everyone is for their own idea
+    if (!s.votes.delete(g.id)) s.votes.add(g.id);
+    this._changed();
+  }
+
+  // ---------- trusted friends (friends.js) ----------
+
+  async _friend(proof) {
+    const key = await verify(proof, this.where);
+    const known = key && this.friends.find((f) => f.key === key);
+    return key ? { key, trusted: !!known, role: known?.role || '' } : null;
+  }
+  trust(id, on) {
+    const g = this.guests.get(id);
+    if (!g?.friend) return;
+    g.friend.trusted = !!on;
+    this.emit('friend', { key: g.friend.key, name: g.name, role: g.role }, !!on);
+    this._changed();
+  }
+
+  // ---------- files the host shares, and things Claude suggests sharing ----------
+
+  addFile(file, by = this.hostName) {
+    let stat;
+    try { stat = fs.statSync(file); } catch { throw new Error('That file is not there any more.'); }
+    if (!stat.isFile()) throw new Error('Only single files can be shared, not folders.');
+    if (stat.size > MAX_FILE) throw new Error('Files can be up to 1 GB.');
+    const full = path.resolve(file);
+    const old = this.files.find((f) => f.path === full);
+    if (!old && this.files.length >= MAX_FILES) throw new Error(`Up to ${MAX_FILES} files can be shared at a time.`);
+    const f = { id: old?.id || newId() + newId(), path: full, name: path.basename(full), size: stat.size, by, at: Date.now() };
+    this.files = [f, ...this.files.filter((x) => x !== old)];
+    this.offers = this.offers.filter((o) => o.path !== full);
+    if (!old) this._system(`${this.hostName} shared ${f.name}`);
+    this._changed();
+    return f;
+  }
+  removeFile(id) { this.files = this.files.filter((f) => f.id !== id); this._changed(); }
+  offerFile(file, why) {
+    const full = path.isAbsolute(file) ? path.resolve(file) : path.resolve(this.cwd, file);
+    let stat;
+    try { stat = fs.statSync(full); } catch { throw new Error('There is no such file.'); }
+    if (!stat.isFile()) throw new Error('That is a folder. Offer a single file, such as a zip of it.');
+    if (this.files.some((f) => f.path === full)) { this.addFile(full); return 'The guests already have this file. They now get the new version.'; }
+    this._offer({ kind: 'file', path: full, name: path.basename(full), size: stat.size, why, secret: looksSecret(full) }, (o) => o.path === full);
+    this.emit('note', `Claude suggests sharing ${path.basename(full)} with your guests.`);
+    return 'Offered. The host decides whether the guests get it.';
+  }
+  offerPreview(port) {
+    if (!(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('That is not a port number.');
+    if (this.preview?.port === port) return 'The guests can already open it.';
+    this._offer({ kind: 'preview', port }, (o) => o.port === port);
+    this.emit('note', `Claude suggests letting your guests open port ${port}.`);
+    return 'Suggested. The host decides whether the guests can open it.';
+  }
+  _offer(o, same) { this.offers = [...this.offers.filter((x) => !same(x)), { id: newId(), ...o }].slice(-6); this._changed(); }
+  // Yes to a file shares it here; yes to a preview is up to the app, which opens the way in.
+  resolveOffer(id, yes) {
+    const o = this.offers.find((x) => x.id === id);
+    if (!o) return;
+    this.offers = this.offers.filter((x) => x !== o);
+    if (yes && o.kind === 'file') { try { this.addFile(o.path, 'Claude'); } catch (e) { this.emit('note', e.message); } }
+    if (yes && o.kind === 'preview') this.emit('preview', o.port);
+    this._changed();
+  }
+  hostVoice(on) { if (on) this.voice.joinHost(); else this.voice.leave('host'); }
+  hostMute(on) { this.voice.mute('host', on); }
+  dropVoice(id) { this.voice.leave(id); }
+  // Everyone who took part, for the recap.
+  everyone() { return [...new Set([this.hostName, ...this.met])]; }
+
+  setPreview(p) { this.preview = p; this._changed(); }
+
+  _http(req, res, name) {
+    const isFile = name.startsWith('/file/');
+    if (!isFile && name !== '/upload') return false;
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+    const g = token && [...this.guests.values()].find((x) => x.ws && x.role && x.resume === token);
+    const say = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
+    if (!g) { say(403, { error: 'Join the room first.' }); return true; }
+    if (isFile) {
+      const f = req.method === 'GET' && this.files.find((x) => x.id === name.slice(6));
+      if (!f) { say(404, { error: 'The host took this file away.' }); return true; }
+      const body = fs.createReadStream(f.path);
+      body.on('open', (fd) => {
+        let size = f.size;
+        try { size = fs.fstatSync(fd).size; } catch { /* as noted */ }
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        if (!size) { res.end(); return; }
+        fs.createReadStream(f.path, { end: size - 1 }).on('error', () => res.destroy()).pipe(res); // never more than announced
+        body.destroy();
+      });
+      body.on('error', () => { if (!res.headersSent) say(404, { error: 'That file is not there any more.' }); });
+      return true;
+    }
+    this._upload(g, req, say);
+    return true;
+  }
+  _upload(g, req, say) {
+    const may = g.role === 'suggest' || PROMPT_ROLES.includes(g.role);
+    if (req.method !== 'POST' || !this.dropDir || !may) { say(403, { error: 'You need permission to send prompts.' }); req.resume(); return; }
+    if (this.guestsPaused || !this._allow(g, 'image', 8, 60_000)) { say(429, { error: 'Too many pictures at once. Try again in a minute.' }); req.resume(); return; }
+    const parts = [];
+    let size = 0;
+    req.on('data', (d) => { size += d.length; if (size <= MAX_IMAGE) parts.push(d); });
+    req.on('end', async () => {
+      const body = Buffer.concat(parts);
+      const kind = IMAGE_KINDS.find(([, magic]) => body.subarray(0, 4).toString('hex').startsWith(magic))?.[0];
+      if (size > MAX_IMAGE) { say(413, { error: 'Pictures can be up to 8 MB.' }); return; }
+      if (!kind) { say(415, { error: 'That is not a picture CookSesh knows. Use PNG, JPG, GIF or WebP.' }); return; }
+      const id = newId();
+      const file = path.join(this.dropDir, `${id}.${kind}`);
+      try { await fs.promises.mkdir(this.dropDir, { recursive: true }); await fs.promises.writeFile(file, body); } catch { say(500, { error: 'The host could not save it.' }); return; }
+      this.images.set(id, { path: file, guestId: g.id });
+      say(200, { id });
+    });
   }
 
   // ---------- chat ----------
@@ -458,6 +691,12 @@ class Room extends Session {
     }
   }
   _extraSocket(ws, m) {
+    if (m.kind === 'claude') { this._claudeKnocks(ws, m); return true; }
+    if (m.kind === 'voice') {
+      const g = [...this.guests.values()].find((x) => x.ws && x.resume === m.resume);
+      if (g) this.voice.join(g.id, g.name, ws); else ws.close(4001);
+      return true;
+    }
     if (m.kind !== 'screen') return false;
     const g = [...this.guests.values()].find((x) => x.ws && x.resume === m.resume);
     if (!g) { ws.close(4001); return true; }
@@ -495,7 +734,9 @@ class Room extends Session {
   _common() {
     return {
       claude: { on: this.isClaude && this.claudeOn, room: this.isClaude, busy: this.busy, by: this.running?.name || '', blocked: this.blocked },
-      paused: this.guestsPaused, screen: !!this.screen,
+      paused: this.guestsPaused, screen: !!this.screen, attached: !!this.source,
+      files: this.files.map(({ id, name, size, by, at }) => ({ id, name, size, by, at })), shareChanges: this.shareChanges,
+      claudes: this.claudes.state(), notes: this.claudes.notes, voice: this.voice.state(),
     };
   }
 
@@ -503,9 +744,10 @@ class Room extends Session {
     const common = this._common();
     return {
       ...super.state(), ...common, claude: { ...common.claude, text: this.running?.text || '' }, defaultRole: this.defaultRole, keyboard: this.keyboard, locked: this.locked,
-      guests: [...this.guests.values()].map((g) => ({ id: g.id, name: g.name, role: g.role || this.defaultRole, asks: g.asks || null, connected: !!g.ws, status: this._status(g) })),
-      queue: this.queue.map(({ id, name, text }) => ({ id, name, text, sending: this.injecting?.id === id })),
-      suggestions: this.suggestions.map(({ id, name, text }) => ({ id, name, text })),
+      guests: [...this.guests.values()].map((g) => ({ id: g.id, name: g.name, role: g.role || this.defaultRole, asks: g.asks || null, connected: !!g.ws, status: this._status(g), friend: g.friend ? (g.friend.trusted ? 'yes' : 'can') : '' })),
+      queue: this.queue.map(({ id, name, text, images = [], msg }) => ({ id, name, text, images, claude: !!msg, sending: this.injecting?.id === id })),
+      suggestions: this._ranked().map(({ id, name, text, images, votes }) => ({ id, name, text, images, votes: votes.size })),
+      offers: this.offers.map(({ path: _p, ...o }) => o), preview: this.preview,
     };
   }
 
@@ -520,7 +762,8 @@ class Room extends Session {
     for (const g of this.guests.values()) {
       if (!g.ws || !g.role) continue;
       this._send(g.ws, {
-        t: 'room', ...this._common(), people, invite: this.invite, keyboard: this.guests.get(this.keyboard)?.name || null,
+        t: 'room', ...this._common(), people, preview: this.preview?.live === 'on' ? { port: this.preview.port, url: this.preview.url } : null,
+        suggestions: this._ranked().map((s) => ({ id: s.id, name: s.name, text: s.text, votes: s.votes.size, voted: s.votes.has(g.id), mine: s.guestId === g.id })), invite: this.invite, keyboard: this.guests.get(this.keyboard)?.name || null,
         you: { id: g.id, name: g.name, role: g.role, keyboard: this.keyboard === g.id, held: !!g.held, asks: g.asks || null },
         queue: this.queue.map((q) => ({ id: q.id, name: q.name, mine: q.guestId === g.id, text: q.guestId === g.id ? q.text : undefined, sending: this.injecting === q })),
       });
@@ -529,6 +772,8 @@ class Room extends Session {
 
   dispose() {
     for (const t of [this.pumpTimer, this.enterTimer, this.keyboardTimer]) clearTimeout(t);
+    this.claudes.dispose();
+    for (const i of this.images.values()) fs.rm(i.path, { force: true }, () => {});
     super.dispose();
   }
 }
