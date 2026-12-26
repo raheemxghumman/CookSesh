@@ -1,0 +1,57 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: win-x64 }
+          - { os: macos-latest, name: mac-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run setup
+      - name: Tests
+        if: runner.os == 'Windows'
+        run: npm test
+      - name: Tests
+        if: runner.os == 'macOS'
+        run: node --test --test-force-exit test/tunnel.test.js test/features.test.js
+      - run: npm run build
+      - name: Try the built app
+        run: node test/smoke.js ${{ runner.os == 'Windows' && 'dist/CookSesh-win32-x64/CookSesh.exe' || 'dist/CookSesh-darwin-arm64/CookSesh.app/Contents/MacOS/CookSesh' }}
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        run: npm run pack
+      - name: Pack for Mac
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/CookSesh-darwin-arm64/CookSesh.app "dist/CookSesh-$(node -p "require('./package.json').version")-mac-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CookSesh-${{ matrix.name }}
+          path: dist/*.zip
+          if-no-files-found: error
+  # A version tag makes a draft release with both downloads. Publishing it is a person's click.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" ./*.zip --repo "$GITHUB_REPOSITORY" --title "CookSesh ${GITHUB_REF_NAME#v}" --generate-notes --draft
+        env:
+          GH_TOKEN: ${{ github.token }}

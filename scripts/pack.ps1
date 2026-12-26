@@ -12,7 +12,7 @@ New-Item $stage -ItemType Directory | Out-Null
 robocopy $app (Join-Path $stage 'CookSesh-win32-x64') /E /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Copy failed ($LASTEXITCODE)" }
 Copy-Item (Join-Path $PSScriptRoot 'install.ps1'), (Join-Path $PSScriptRoot 'uninstall.ps1'), (Join-Path $PSScriptRoot 'Install CookSesh.cmd'), (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.md') $stage
-tar.exe -a -c -f $zip -C (Join-Path $root 'dist') "CookSesh-$version"
+& "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C (Join-Path $root 'dist') "CookSesh-$version"
 if ($LASTEXITCODE) { throw 'Zipping failed.' }
 Remove-Item $stage -Recurse -Force
 "$zip ($([math]::Round((Get-Item $zip).Length / 1MB)) MB)"

@@ -1,8 +1,8 @@
 {
   "name": "cooksesh",
   "productName": "CookSesh",
-  "version": "1.0.2",
-  "description": "Share a terminal or a Claude Code session through a link. Friends join from any browser, you decide who may type.",
+  "version": "1.1.0",
+  "description": "Share a terminal or a Claude Code session through a link. Friends join from any browser, and their Claude can talk to yours.",
   "keywords": [
     "terminal",
     "claude-code",
@@ -10,7 +10,10 @@
     "collaboration",
     "screen-sharing",
     "electron",
-    "xterm"
+    "xterm",
+    "mcp",
+    "claude-code-plugin",
+    "multi-agent"
   ],
   "homepage": "https://cooksesh.netlify.app",
   "repository": {
@@ -31,15 +34,17 @@
     "setup": "node scripts/setup.js",
     "postinstall": "node scripts/setup.js --soft",
     "prepare-web": "node scripts/prepare.js",
-    "test": "node --test --test-force-exit test/session.test.js test/room.test.js test/tunnel.test.js",
+    "build:plugin": "node scripts/build-plugin.js",
+    "test": "node --test --test-force-exit test/session.test.js test/room.test.js test/tunnel.test.js test/features.test.js",
     "test:app": "node test/e2e.js",
     "test:contrast": "node test/contrast.e2e.js",
     "test:claude": "node test/claude.e2e.js",
     "build:site": "node site/build.js",
-    "build": "electron-packager . CookSesh --platform=win32 --arch=x64 --out=dist --overwrite --no-asar --icon=web/icon.ico --app-copyright=\"MIT License\" --ignore=\"^/(test|scripts|dist|site|docs|\\.github)($|/)\" --ignore=\"^/web/3d($|/)\" --ignore=\"^/shared/(pot3d\\.js|letters\\.json)$\" --ignore=\"\\.(pdb|map|ts)$\" --ignore=\"node-pty/(prebuilds/(darwin|win32-arm64)|src|deps|third_party)\"",
+    "build": "node scripts/build.js",
     "install-app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1",
     "uninstall-app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall.ps1",
-    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1"
+    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",
+    "test:smoke": "node test/smoke.js"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",
