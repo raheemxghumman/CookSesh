@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.cache/
+.netlify/
+.siteid
+
+# made by "npm run setup"
+bin/
+web/vendor/
+
+*.log
+.env*
