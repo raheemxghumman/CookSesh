@@ -7,7 +7,7 @@
 **Share a terminal or a Claude Code session through a link.**<br>
 Friends join from any browser. You decide who watches, who suggests and who types.
 
-[![Version](https://img.shields.io/badge/version-1.0.0-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
 [![License](https://img.shields.io/badge/license-MIT-22a06b?style=for-the-badge)](LICENSE)
 [![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011-2563eb?style=for-the-badge)](#install)
 [![Guests](https://img.shields.io/badge/guests-any%20browser-7c3aed?style=for-the-badge)](#for-guests)
@@ -291,7 +291,7 @@ No. Your window sets the size. Guests can zoom their own view and go full screen
 <details>
 <summary><b>What happens when I close the detached terminal window?</b></summary>
 
-The terminal goes back into the CookSesh window and keeps running. Closing the CookSesh window is what ends a session, and it asks first.
+The terminal goes back into the CookSesh window and keeps running. Closing the CookSesh window asks first: you can end the session, or keep it running in the tray next to the clock.
 </details>
 
 <details>

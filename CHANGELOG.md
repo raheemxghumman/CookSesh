@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Going live works on networks that can reach only some of the link service's addresses. It used to stay on "Going live" there.
+- When the service limits new links, the app waits exactly as long as the service asks
+- Closing a running session asks in the app's own style, with a soft sound, and can keep the session running in the tray
+
 ## 1.0.0
 
 First public release.

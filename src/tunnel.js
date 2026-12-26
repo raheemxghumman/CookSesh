@@ -3,13 +3,16 @@
 // quick tunnel. No account, no router or firewall changes.
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
+const { randomBytes } = require('crypto');
 const systemDns = require('dns').promises;
 const { Resolver } = systemDns;
+const http = require('http');
 const https = require('https');
 const path = require('path');
 
 const EXE = path.join(__dirname, '..', 'bin', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
 const START_TIMEOUT = 60_000;
+const SERVICE = 'https://api.trycloudflare.com/tunnel';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Why the link tool gave up, read from what it printed. "kind" tells the caller
@@ -26,6 +29,57 @@ function whyItFailed(log) {
 }
 const failure = (kind, text) => Object.assign(new Error(text), { kind });
 
+// Asks the link service for a new address. cloudflared can do this itself, but
+// it gives the whole exchange 15 seconds and may spend them on an address of the
+// service that this network can't reach. Here every address gets its turn.
+function requestLink(service = SERVICE, { lookup, perAddress = 3000, timeout = 45_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = (service.startsWith('https:') ? https : http).request(service, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 0 }, agent: false,
+      autoSelectFamily: true, autoSelectFamilyAttemptTimeout: perAddress, ...(lookup && { lookup }),
+    }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { body += d; });
+      res.on('error', fail);
+      res.on('end', () => {
+        clearTimeout(timer);
+        let ok = false;
+        try { ok = res.statusCode === 200 && !!JSON.parse(body).result?.hostname; } catch { /* not an answer we can use */ }
+        if (ok) return resolve(body);
+        const e = whyItFailed(`failed to request quick Tunnel: status ${res.statusCode}`);
+        // Too many new links from this network: the service says how long that lasts.
+        const seconds = Number(res.headers['retry-after']);
+        if (res.statusCode === 429 && seconds > 0) {
+          e.message = 'The link service only allows so many new links in a short time, and this network has used them up for now.';
+          e.waitMs = Math.min(seconds, 3600) * 1000;
+        }
+        reject(e);
+      });
+    });
+    const timer = setTimeout(() => req.destroy(failure('busy', 'The link service did not respond in time.')), timeout);
+    function fail(e) {
+      clearTimeout(timer);
+      reject(e.kind ? e : failure('offline', "Can't reach the link service. Check your internet connection."));
+    }
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+// Hands that answer to cloudflared, which asks for it as if this were the service.
+async function handOver(answer) {
+  const secret = `/${randomBytes(16).toString('hex')}`;
+  const server = http.createServer((req, res) => {
+    const right = req.method === 'POST' && req.url === `${secret}/tunnel`;
+    res.writeHead(right ? 200 : 404, { 'content-type': 'application/json', connection: 'close' });
+    res.end(right ? answer : '');
+    if (right) server.close();
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  return { service: `http://127.0.0.1:${server.address().port}${secret}`, close: () => server.close() };
+}
+
 class Tunnel extends EventEmitter {
   // Resolves with the public URL once it really answers.
   async open(port) {
@@ -41,9 +95,16 @@ class Tunnel extends EventEmitter {
     return url;
   }
 
-  _launch(port) {
+  async _launch(port) {
+    const answer = await requestLink();
+    if (this.closed) throw new Error('Cancelled');
+    const relay = await handOver(answer);
+    try { return await this._run(port, relay.service); } finally { relay.close(); }
+  }
+
+  _run(port, service) {
     return new Promise((resolve, reject) => {
-      const child = spawn(EXE, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
+      const child = spawn(EXE, ['tunnel', '--no-autoupdate', '--quick-service', service, '--url', `http://127.0.0.1:${port}`], {
         windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       });
       this.child = child;
@@ -141,4 +202,4 @@ class LocalTunnel extends EventEmitter {
 }
 LocalTunnel.failed = 0;
 
-module.exports = { Tunnel, LocalTunnel, whyItFailed };
+module.exports = { Tunnel, LocalTunnel, whyItFailed, requestLink };

@@ -1,7 +1,7 @@
 {
   "name": "cooksesh",
   "productName": "CookSesh",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Share a terminal or a Claude Code session through a link. Friends join from any browser, you decide who may type.",
   "keywords": [
     "terminal",
@@ -31,7 +31,7 @@
     "setup": "node scripts/setup.js",
     "postinstall": "node scripts/setup.js --soft",
     "prepare-web": "node scripts/prepare.js",
-    "test": "node --test --test-force-exit test/session.test.js test/room.test.js",
+    "test": "node --test --test-force-exit test/session.test.js test/room.test.js test/tunnel.test.js",
     "test:app": "node test/e2e.js",
     "test:contrast": "node test/contrast.e2e.js",
     "test:claude": "node test/claude.e2e.js",
