@@ -177,7 +177,7 @@ function probe(host, ip) {
   return new Promise((resolve, reject) => {
     const req = https.get({ host: ip, servername: host, headers: { Host: host }, path: '/', timeout: 2500 }, (res) => {
       res.resume();
-      if (res.statusCode === 200) resolve(true); else reject(new Error(`status ${res.statusCode}`));
+      if (res.statusCode === 200 || res.statusCode === 403) resolve(true); else reject(new Error(`status ${res.statusCode}`));
     });
     req.on('timeout', () => req.destroy(new Error('timed out')));
     req.on('error', reject);

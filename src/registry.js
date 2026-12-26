@@ -17,7 +17,7 @@ async function call(room, method, body) {
 
 // url is null while the host is not sharing.
 async function publish(room, url) {
-  const box = await lock(room.id, room.pass, { url });
+  const box = await lock(room.id, room.pass, { url, v: 2 }); // v 2: this app understands proofs from trusted friends
   for (let i = 0; ; i++) {
     try { return await call(room, 'PUT', { box }); } catch (e) {
       if (i === 2) throw e;
