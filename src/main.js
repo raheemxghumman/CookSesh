@@ -1,0 +1,580 @@
+'use strict';
+const {
+  app, BrowserWindow, Menu, Notification, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerSaveBlocker, screen, shell,
+  session: electronSession,
+} = require('electron');
+const { execFile } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const QRCode = require('qrcode');
+const { Room } = require('./room');
+const { Tunnel, LocalTunnel } = require('./tunnel');
+const { startHooks } = require('./hooks');
+const { newRoom, linkFor, publish, retire } = require('./registry');
+const { remember, newEntry, titleFrom } = require('./recents');
+const { pretty } = require('../shared/box');
+const { APP_ID, CLAUDE_HELP, SITE } = require('./config');
+const { findUpdate } = require('./update');
+
+const TESTING = !!process.env.COOKSESH_DATA; // a separate profile, and no questions asked through system dialogs
+
+const THEMES = ['light', 'dark', 'system'];
+const MODES = ['claude', 'claude-resume', 'terminal'];
+const windows = new Map(); // webContents id -> ctx: the window and its session
+const detached = new Map(); // the same, for terminals in a window of their own
+
+// ---------- command line: --mode=claude-resume --bypass "--cwd=C:\folder\." ----------
+
+function parseArgs(argv, workingDir) {
+  const value = (name) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const mode = value('mode');
+  if (!MODES.includes(mode)) return null;
+  return { mode, bypass: argv.includes('--bypass'), cwd: path.resolve(workingDir, value('cwd') || '.') };
+}
+
+const isFolder = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+// ---------- settings ----------
+
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function loadSettings() {
+  const defaults = {
+    cwd: os.homedir(), mode: 'claude', bypass: false, askFirst: true, defaultRole: 'view', theme: 'light',
+    name: os.userInfo().username, fontSize: 15, sounds: true, notify: true, updates: true, recents: [], window: null,
+  };
+  try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { return defaults; }
+}
+function saveSettings(patch) {
+  try { fs.writeFileSync(settingsFile(), JSON.stringify({ ...loadSettings(), ...patch }, null, 2)); } catch { /* not essential */ }
+}
+// The window never needs the room secrets kept with each recent session.
+const forWindow = ({ window: _w, ...s }) => ({ ...s, recents: s.recents.map(({ room, ...e }) => ({ ...e, open: !!findOpen(e.id), missing: !isFolder(e.cwd) })) });
+const findOpen = (entryId) => [...windows.values()].find((c) => c.entry?.id === entryId && c.session && !c.session.exited);
+
+// ---------- windows ----------
+
+// The pages draw their own top bar, in the app's colours. Windows only adds
+// minimize, maximize and close at its right end, in the colours the page asks
+// for, so they stay readable in every look and with any Windows colour setting.
+const BAR_HEIGHT = { 'host.html': 48, 'detached.html': 40 };
+const look = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+function makeWindow(size, page, query = {}) {
+  const dark = nativeTheme.shouldUseDarkColors;
+  const terminal = page === 'detached.html'; // dark in both looks
+  const win = new BrowserWindow({
+    ...size, show: false, backgroundColor: terminal ? '#191a1e' : dark ? '#141518' : '#f6f6f3',
+    title: 'CookSesh', icon: path.join(__dirname, '..', 'web', 'icon.ico'),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { height: BAR_HEIGHT[page], ...(terminal ? { color: '#212226', symbolColor: '#e7e7e9' } : dark ? { color: '#1f2024', symbolColor: '#f1f0ec' } : { color: '#ffffff', symbolColor: '#22231f' }) },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, '..', 'web', page), { query: { ...query, theme: look() } });
+  return win;
+}
+ipcMain.on('bar', (e, colors) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || e.senderFrame !== e.sender.mainFrame || !(windows.has(e.sender.id) || detached.has(e.sender.id))) return;
+  if (!isColor(colors?.color) || !isColor(colors?.symbol)) return;
+  const page = detached.has(e.sender.id) ? 'detached.html' : 'host.html';
+  try { win.setTitleBarOverlay({ color: colors.color, symbolColor: colors.symbol, height: BAR_HEIGHT[page] }); } catch { /* not on this system */ }
+});
+// Light or dark is decided here and told to every window, so the pages don't depend on anything else.
+nativeTheme.on('updated', () => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('theme', look()); });
+
+// Opens where it was last time, if that place is still on a screen.
+function lastBounds() {
+  const b = loadSettings().window;
+  if (!(b?.width >= 940 && b?.height >= 600)) return { width: 1360, height: 860 };
+  const size = { width: Math.round(b.width), height: Math.round(b.height) };
+  if (windows.size || !Number.isFinite(b.x) || !Number.isFinite(b.y)) return size; // a second window: let Windows place it
+  const area = screen.getDisplayMatching({ x: b.x, y: b.y, ...size }).workArea;
+  const onScreen = b.x + size.width > area.x + 120 && b.x < area.x + area.width - 120 && b.y > area.y - 20 && b.y < area.y + area.height - 120;
+  return onScreen ? { x: Math.round(b.x), y: Math.round(b.y), ...size } : size;
+}
+
+function openWindow(options) {
+  const win = makeWindow({ ...lastBounds(), minWidth: 940, minHeight: 600 }, 'host.html');
+  const ctx = { win, options, session: null, tunnel: null, live: 'off', error: '', entry: null, room: null, hooks: null, term: win, away: null };
+  const id = win.webContents.id;
+  windows.set(id, ctx);
+
+  win.once('ready-to-show', () => { if (options || loadSettings().window?.maximized) win.maximize(); win.show(); });
+  win.on('focus', () => win.flashFrame(false));
+  win.on('close', (e) => {
+    if (ctx.session && !ctx.session.exited && !TESTING) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'question', buttons: ['Close it', 'Keep it open'], defaultId: 1, cancelId: 1, title: 'CookSesh',
+        message: 'Close this session?', detail: 'The terminal stops and everyone who joined is disconnected.',
+      });
+      if (choice !== 0) { e.preventDefault(); return; }
+    }
+    saveSettings({ window: { ...win.getNormalBounds(), maximized: win.isMaximized() } });
+  });
+  win.on('closed', () => { windows.delete(id); endSession(ctx); quitIfDone(); });
+}
+
+function send(ctx, channel, data, win = ctx.win) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, data);
+}
+// To the app window and, if the terminal is out on its own, to that window too.
+function sendBoth(ctx, channel, data) {
+  send(ctx, channel, data);
+  send(ctx, channel, data, ctx.away);
+}
+
+// ---------- getting the host's attention when they are in another app ----------
+
+const toasts = new Set(); // kept until they close, or a click would go nowhere
+function nudge(ctx, title, body) {
+  if (BrowserWindow.getFocusedWindow()) return;
+  for (const w of [ctx.win, ctx.away]) if (w && !w.isDestroyed()) w.flashFrame(true);
+  if (!loadSettings().notify || !Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: true, icon: path.join(__dirname, '..', 'web', 'icon.ico') });
+  toasts.add(n);
+  const done = () => toasts.delete(n);
+  n.on('click', () => {
+    done();
+    const w = ctx.away && !ctx.away.isDestroyed() ? ctx.away : ctx.win;
+    if (!w || w.isDestroyed()) return;
+    if (w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+  });
+  n.on('close', done);
+  n.on('failed', done);
+  setTimeout(done, 60_000).unref();
+  n.show();
+}
+
+// A laptop that falls asleep drops everyone, so it stays awake while guests are in.
+let awake = null;
+function keepAwake() {
+  const needed = [...windows.values()].some((c) => c.live === 'on' && c.session && [...c.session.guests.values()].some((g) => g.ws));
+  if (needed && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!needed && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+}
+
+// ---------- the terminal in a window of its own ----------
+// Same terminal, same session: only the place where the host sees it changes.
+
+function detach(ctx) {
+  if (ctx.away) { ctx.away.show(); ctx.away.focus(); return; }
+  if (!ctx.session || ctx.session.exited) return;
+  const win = ctx.away = makeWindow({ width: 1080, height: 680, minWidth: 460, minHeight: 240 }, 'detached.html', { title: ctx.win.getTitle().replace(/ - CookSesh$/, '') });
+  win.setTitle(ctx.win.getTitle());
+  const id = win.webContents.id;
+  detached.set(id, ctx);
+  win.on('page-title-updated', (e) => e.preventDefault());
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => {
+    detached.delete(id);
+    ctx.away = null;
+    if (ctx.term === win) ctx.term = null; // until the app window is ready to draw again
+    if (ctx.session && !ctx.session.exited) { send(ctx, 'detached', false); if (!ctx.win.isDestroyed()) ctx.win.show(); }
+  });
+  send(ctx, 'detached', true);
+}
+function attach(ctx, grid, win) {
+  if (!ctx.session || (ctx.away && win !== ctx.away)) return;
+  ctx.term = win;
+  if (grid) ctx.session.resize(grid.cols, grid.rows);
+  ctx.session.attachHost();
+  if (win === ctx.away) pushState(ctx);
+}
+
+function pushState(ctx) {
+  if (!ctx.session) return;
+  const { room } = ctx;
+  const state = {
+    ...ctx.session.state(), live: ctx.live, error: ctx.error, tries: ctx.tries || 0, wait: ctx.live === 'starting' ? ctx.wait || null : null,
+    invite: room && { url: ctx.direct || linkFor(room), id: pretty(room.id), pass: pretty(room.pass), qr: ctx.qr, backup: !!ctx.direct },
+  };
+  sendBoth(ctx, 'state', state);
+  keepAwake();
+}
+
+function endSession(ctx) {
+  closeTunnel(ctx);
+  ctx.session?.dispose();
+  ctx.hooks?.close();
+  ctx.session = ctx.hooks = ctx.entry = ctx.room = null;
+  ctx.term = ctx.win;
+  ctx.away?.destroy();
+  keepAwake();
+}
+
+// ---------- the room: a short link that outlives stopping and starting ----------
+
+async function useRoom(ctx, room) {
+  ctx.room = room;
+  ctx.direct = null;
+  ctx.session.fixedKey = room.pass;
+  if (ctx.session.key) ctx.session.key = room.pass;
+  ctx.session.invite = linkFor(room);
+  saveEntry(ctx, { room });
+  ctx.qr = await QRCode.toDataURL(linkFor(room), { margin: 1, width: 360, color: { dark: '#22231f', light: '#ffffff' } });
+  pushState(ctx);
+}
+
+// Tells the join page where the room is now. Requests go out one after another,
+// so an old address can never overwrite a newer one.
+function announce(ctx, url) {
+  const { room } = ctx;
+  ctx.announcing = (ctx.announcing || Promise.resolve()).catch(() => {}).then(() => publish(room, url));
+  return ctx.announcing;
+}
+
+// A bad moment on the network should not need a click: going live is tried a
+// few times, further apart each time, before the window says it didn't work.
+// Pauses before each further try. A link service that is busy or unreachable
+// gets longer ones: asking again at once only keeps it busy.
+const WAITS = TESTING ? { quick: [300], slow: Array(2).fill(Number((process.env.COOKSESH_TUNNEL || '').split(':')[2]) || 2500) } : { quick: [3000, 8000, 20_000], slow: [15_000, 30_000, 60_000, 120_000] };
+const newTunnel = () => (TESTING && process.env.COOKSESH_TUNNEL ? new LocalTunnel(process.env.COOKSESH_TUNNEL) : new Tunnel());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function startSharing(ctx, tries = 0) {
+  const { session } = ctx;
+  if (!session || session.exited || ctx.tunnel) return;
+  const tunnel = ctx.tunnel = newTunnel();
+  const current = () => ctx.tunnel === tunnel;
+  ctx.live = 'starting';
+  ctx.error = '';
+  ctx.direct = null;
+  ctx.tries = tries;
+  ctx.wait = null;
+  pushState(ctx);
+  if (!tries) announce(ctx, null).catch(() => {}); // the link already works, as "not started yet"
+  try {
+    const port = await session.startSharing();
+    const url = ctx.url = await tunnel.open(port);
+    if (!current()) return;
+    tunnel.on('lost', () => {
+      if (!current()) return;
+      ctx.tunnel = null;
+      startSharing(ctx); // a new address behind the same link
+    });
+    await announceLive(ctx, url);
+    if (!current()) return;
+    ctx.live = 'on';
+    ctx.tries = 0;
+  } catch (e) {
+    if (!current()) return;
+    tunnel.close();
+    const waits = e.kind ? WAITS.slow : WAITS.quick;
+    if (!e.fatal && tries < waits.length) {
+      ctx.wait = { text: e.message, until: Date.now() + waits[tries] }; // shown with a countdown
+      pushState(ctx);
+      await sleep(waits[tries]);
+      if (!current()) return; // cancelled while waiting
+      ctx.tunnel = null;
+      return startSharing(ctx, tries + 1);
+    }
+    ctx.tunnel = null;
+    ctx.live = 'error';
+    // After several patient tries the likely cause is the service's own limit on new links per network.
+    ctx.error = e.kind === 'busy' ? "The link service still isn't answering. It limits how many new links one network can make in a short time, which can take up to half an hour to clear. Try again in a while." : e.message;
+    ctx.tries = 0;
+    ctx.wait = null;
+  }
+  pushState(ctx);
+}
+
+async function announceLive(ctx, url) {
+  const { room } = ctx;
+  try { await announce(ctx, url); ctx.direct = null; } catch {
+    // The join page is unreachable: fall back to the long, direct link.
+    if (ctx.room === room) ctx.direct = `${url}/#${room.pass}`;
+  }
+}
+
+const closing = new Set(); // goodbyes still on their way out
+function finish(promise) {
+  closing.add(promise);
+  promise.catch(() => {}).then(() => { closing.delete(promise); quitIfDone(); });
+}
+function quitIfDone() {
+  if (windows.size === 0 && closing.size === 0) app.quit();
+}
+
+function closeTunnel(ctx) {
+  const { tunnel } = ctx;
+  ctx.tunnel = null;
+  ctx.live = 'off';
+  ctx.direct = null;
+  ctx.wait = null;
+  if (!tunnel) return;
+  tunnels.add(tunnel);
+  finish(tunnel.closeSoon().then(() => tunnels.delete(tunnel)));
+  finish(announce(ctx, null));
+}
+const tunnels = new Set();
+
+function stopSharing(ctx) {
+  closeTunnel(ctx);
+  ctx.session?.stopSharing('stopped');
+  pushState(ctx);
+}
+
+// People already inside stay; the old link, room ID and password stop working.
+async function newLink(ctx) {
+  if (!ctx.session) return;
+  const old = ctx.room;
+  const wasLive = ctx.live === 'on';
+  await useRoom(ctx, newRoom());
+  retire(old).catch(() => {});
+  if (wasLive) await announceLive(ctx, ctx.url); else await announce(ctx, null).catch(() => {});
+  pushState(ctx);
+}
+
+// ---------- recent sessions ----------
+
+function saveEntry(ctx, patch) {
+  if (!ctx.entry) return;
+  Object.assign(ctx.entry, patch);
+  saveSettings({ recents: remember(loadSettings().recents, ctx.entry) });
+}
+
+function onPrompt(ctx, { sessionId, text }) {
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId || '') || !ctx.entry) return;
+  if (ctx.entry.sessionId && ctx.entry.sessionId !== sessionId) {
+    // Another chat was started in the same window: keep the old one in the list.
+    ctx.entry = newEntry({ ...ctx.entry, sessionId: null, title: '' });
+  }
+  const title = ctx.entry.title || titleFrom(text);
+  saveEntry(ctx, { sessionId, title, mode: 'claude' });
+}
+
+// ---------- messages from the window ----------
+
+// A detached terminal may only do what a terminal needs, and answer the door.
+const TERMINAL_ONLY = new Set(['input', 'ack', 'resize']);
+const DETACHED_TOO = new Set(['init', 'attach', 'room', 'save', 'copy', 'paste', 'open-link', 'dock', 'pin', ...TERMINAL_ONLY]);
+const DETACHED_ROOM = new Set(['answer', 'hostPing']); // the rest is done in the app window
+function ctxOf(e, channel) {
+  if (e.senderFrame !== e.sender.mainFrame) return null;
+  const ctx = windows.get(e.sender.id) || (DETACHED_TOO.has(channel) ? detached.get(e.sender.id) : null);
+  // Only the window that shows the terminal right now drives it.
+  return ctx && TERMINAL_ONLY.has(channel) && ctx.term?.webContents !== e.sender ? null : ctx;
+}
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, (e, ...args) => {
+    const ctx = ctxOf(e, channel);
+    return ctx ? fn(ctx, ...args) : undefined;
+  });
+}
+function listen(channel, fn) {
+  ipcMain.on(channel, (e, ...args) => {
+    const ctx = ctxOf(e, channel);
+    if (ctx) fn(ctx, ...args);
+  });
+}
+
+handle('init', (ctx) => ({ settings: forWindow(loadSettings()), autoStart: ctx.options, claude: !!ctx.session?.isClaude, version: app.getVersion(), update, site: SITE }));
+ipcMain.handle('attach', (e, grid) => { const ctx = ctxOf(e, 'attach'); if (ctx) attach(ctx, grid, BrowserWindow.fromWebContents(e.sender)); });
+listen('detach', detach);
+listen('dock', (ctx) => ctx.away?.close());
+listen('pin', (ctx, on) => { if (ctx.away && !ctx.away.isDestroyed()) ctx.away.setAlwaysOnTop(!!on); }); // the detached terminal stays above other windows
+
+handle('pick-folder', async (ctx, current) => {
+  const r = await dialog.showOpenDialog(ctx.win, { properties: ['openDirectory'], defaultPath: isFolder(current) ? current : os.homedir() });
+  return r.canceled ? null : r.filePaths[0];
+});
+// Something was dropped on the start screen: a folder, or a file inside one.
+handle('folder-of', (_ctx, dropped) => {
+  if (!dropped || typeof dropped !== 'string') return null;
+  const p = path.resolve(dropped);
+  return isFolder(p) ? p : isFolder(path.dirname(p)) && fs.existsSync(p) ? path.dirname(p) : null;
+});
+
+// Looks for Claude Code the way the terminal will. Only a clear "not found" counts.
+function hasClaude() {
+  if (process.platform !== 'win32') return Promise.resolve(true);
+  const where = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe');
+  return new Promise((resolve) => execFile(where, ['claude'], { windowsHide: true, timeout: 5000 }, (err) => resolve(!err || err.code !== 1)));
+}
+
+handle('start', async (ctx, o) => {
+  if (ctx.session || ctx.starting) return { error: 'Already running.' };
+  ctx.starting = true;
+  try { return await startSession(ctx, o); } finally { ctx.starting = false; }
+});
+
+// What would be started, or why it can't be.
+async function planFor(o) {
+  const settings = loadSettings();
+  const recent = o?.recent ? settings.recents.find((e) => e.id === o.recent) : null;
+  if (o?.recent && !recent) return { error: 'That session is no longer in the list.' };
+  if (recent && findOpen(recent.id)) { findOpen(recent.id).win.focus(); return { error: 'That session is already open in another window.' }; }
+  const want = recent || o || {};
+  const mode = MODES.includes(want.mode) ? want.mode : 'terminal';
+  const cwd = String(want.cwd || '');
+  if (!isFolder(cwd)) return { error: "That folder doesn't exist. Choose another one." };
+  if (mode !== 'terminal' && !(await hasClaude())) {
+    return { error: "Claude Code isn't installed on this computer yet. Install it, or open a plain terminal instead.", help: CLAUDE_HELP };
+  }
+  return { settings, recent, want, mode, cwd, bypass: mode !== 'terminal' && !!want.bypass };
+}
+// Asked before the window leaves the start screen, so a mistake is shown right there.
+handle('check', async (_ctx, o) => { const plan = await planFor(o); return plan.error ? { error: plan.error, help: plan.help } : { ok: true }; });
+
+async function startSession(ctx, o) {
+  const plan = await planFor(o);
+  if (plan.error) return { error: plan.error, help: plan.help };
+  const { settings, recent, want, mode, cwd, bypass } = plan;
+
+  const hooks = mode === 'terminal' ? null : await startHooks(app.getPath('userData'), (e) => ctx.session?.claudeEvent(e)).catch(() => null);
+  let session;
+  try {
+    session = new Room({
+      cwd, mode, bypass, askFirst: settings.askFirst, defaultRole: settings.defaultRole, hostName: settings.name,
+      resumeId: recent?.sessionId, settingsFile: hooks?.file,
+    });
+    session.on('host', (m) => send(ctx, 'term', m, ctx.term));
+    session.on('state', () => pushState(ctx));
+    session.on('chat', (list) => {
+      sendBoth(ctx, 'chat', list);
+      if (list.some((m) => !m.sys && m.from !== 'host') && !BrowserWindow.getFocusedWindow()) ctx.win.flashFrame(true);
+    });
+    session.on('note', (text) => { sendBoth(ctx, 'note', text); nudge(ctx, text, 'Open CookSesh to answer.'); });
+    session.on('react', (m) => sendBoth(ctx, 'react', m));
+    session.on('ping', (m) => sendBoth(ctx, 'ping', m));
+    session.on('prompt', (p) => onPrompt(ctx, p));
+    session.on('need-key', () => send(ctx, 'screen-key'));
+    session.on('screen-off', () => send(ctx, 'screen-off'));
+    session.on('request', (who) => nudge(ctx, `${who} wants to join`, 'Open CookSesh to let them in.'));
+    session.on('exit', () => { closeTunnel(ctx); ctx.term = ctx.win; ctx.away?.destroy(); send(ctx, 'exited'); });
+    session.start(o.cols, o.rows);
+  } catch (e) {
+    session?.dispose();
+    hooks?.close();
+    return { error: `Could not start the terminal: ${e.message}` };
+  }
+  ctx.session = session;
+  ctx.hooks = hooks;
+  ctx.term = ctx.win;
+  ctx.entry = newEntry({ ...want, cwd, mode, bypass });
+  if (recent) ctx.entry.id = recent.id;
+  // Choices made on the start screen are remembered; right-click launches are not.
+  if (!ctx.options && !recent) saveSettings({ cwd, mode, bypass });
+  const name = path.basename(cwd) || cwd;
+  ctx.win.setTitle(`${name} - CookSesh`);
+  session.attachHost();
+  // Two chats from one window can share a saved room; only one may use it at a time.
+  const taken = [...windows.values()].some((c) => c !== ctx && c.room && c.room.id === recent?.room?.id);
+  await useRoom(ctx, (!taken && recent?.room) || newRoom());
+  startSharing(ctx);
+  return { ok: true, name, mode, hostName: settings.name };
+}
+
+handle('new-session', (ctx) => { endSession(ctx); ctx.options = null; ctx.win.setTitle('CookSesh'); });
+listen('new-window', () => openWindow(null));
+listen('forget', (_ctx, id) => {
+  const { recents } = loadSettings();
+  const gone = recents.find((e) => e.id === id);
+  saveSettings({ recents: recents.filter((e) => e !== gone) });
+  if (gone?.room && !findOpen(id)) retire(gone.room).catch(() => {});
+});
+listen('input', (ctx, d) => ctx.session?.hostInput(d));
+listen('ack', (ctx, n) => ctx.session?.hostAck(n));
+listen('resize', (ctx, cols, rows) => ctx.session?.resize(cols, rows));
+
+// Everything the host can decide about the room.
+const ROOM_ACTIONS = new Set(['answer', 'removeGuest', 'setRole', 'giveKeyboard', 'takeKeyboard', 'denyAsk', 'setPaused', 'setLocked',
+  'resolveSuggestion', 'dropPrompt', 'nextTurn', 'hostChat', 'hostReact', 'hostPing', 'startScreen', 'stopScreen']);
+ipcMain.on('room', (e, action, ...args) => {
+  const ctx = ctxOf(e, 'room');
+  if (!ctx?.session || !ROOM_ACTIONS.has(action)) return;
+  if (detached.has(e.sender.id) && !DETACHED_ROOM.has(action)) return;
+  ctx.session[action](...args);
+});
+listen('screen-frame', (ctx, key, time, data) => ctx.session?.screenFrame(!!key, Number(time), new Uint8Array(data)));
+
+listen('save', (ctx, patch) => {
+  const clean = {};
+  if (typeof patch?.askFirst === 'boolean') { clean.askFirst = patch.askFirst; ctx.session?.setAskFirst(patch.askFirst); }
+  if (typeof patch?.defaultRole === 'string') { clean.defaultRole = patch.defaultRole; ctx.session?.setDefaultRole(patch.defaultRole); }
+  if (typeof patch?.name === 'string' && patch.name.trim()) clean.name = patch.name.trim().slice(0, 40);
+  if (THEMES.includes(patch?.theme)) nativeTheme.themeSource = clean.theme = patch.theme; // every window follows
+  if (patch?.fontSize) clean.fontSize = Math.max(8, Math.min(32, Number(patch.fontSize) || 15));
+  for (const k of ['sounds', 'notify', 'updates']) if (typeof patch?.[k] === 'boolean') clean[k] = patch[k];
+  saveSettings(clean);
+});
+listen('share', (ctx, on) => (on ? startSharing(ctx) : stopSharing(ctx)));
+handle('new-link', newLink);
+listen('copy', (_ctx, text) => clipboard.writeText(String(text)));
+handle('paste', () => clipboard.readText());
+listen('open-link', (_ctx, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
+
+// Everything still in the terminal's memory, as a text file.
+handle('save-transcript', async (ctx) => {
+  if (!ctx.session) return null;
+  const text = ctx.session.transcript();
+  const name = `${path.basename(ctx.session.cwd) || 'sesh'} ${new Date().toLocaleString('sv').slice(0, 16).replace(':', '.')}.txt`;
+  const file = TESTING ? path.join(app.getPath('userData'), 'transcript.txt') : (await dialog.showSaveDialog(ctx.win, {
+    title: 'Save the terminal as text', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Text', extensions: ['txt'] }],
+  })).filePath;
+  if (!file) return null;
+  try { await fs.promises.writeFile(file, text); return { file }; } catch (e) { return { error: e.message }; }
+});
+listen('show-file', (_ctx, file) => { if (typeof file === 'string' && fs.existsSync(file)) shell.showItemInFolder(file); });
+
+// ---------- screen sharing: only what the host picked, only for the host's page ----------
+
+handle('screens', async (ctx) => {
+  const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 } });
+  ctx.sources = sources;
+  return sources.filter((s) => !s.thumbnail.isEmpty()).map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), image: s.thumbnail.toDataURL() }));
+});
+handle('choose-screen', (ctx, id) => { ctx.chosen = ctx.sources?.find((s) => s.id === id) || null; return !!ctx.chosen; });
+
+function guardPermissions() {
+  const s = electronSession.defaultSession;
+  const fine = new Set(['display-capture', 'media', 'fullscreen', 'clipboard-sanitized-write']);
+  s.setPermissionRequestHandler((_wc, permission, cb) => cb(fine.has(permission)));
+  s.setDisplayMediaRequestHandler((request, cb) => {
+    const ctx = [...windows.values()].find((c) => c.win.webContents.mainFrame === request.frame);
+    const video = ctx?.chosen;
+    if (ctx) ctx.chosen = null;
+    cb(video ? { video } : {});
+  });
+}
+
+// ---------- app ----------
+
+let update = null; // { version, url } once a newer one is known
+async function lookForUpdate() {
+  if (TESTING || !app.isPackaged || !loadSettings().updates) return;
+  update = await findUpdate(app.getVersion());
+  if (update) for (const c of windows.values()) send(c, 'update', update);
+}
+
+const launch = parseArgs(process.argv, process.cwd());
+if (TESTING) { // tests: a separate profile, and the local port
+  app.setPath('userData', process.env.COOKSESH_DATA);
+  app.testPort = () => [...windows.values()].map((c) => c.session?.port).find(Boolean);
+}
+app.setAppUserModelId(APP_ID);
+if (!app.requestSingleInstanceLock({ launch })) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, _argv, _cwd, data) => openWindow(data?.launch || null));
+  Menu.setApplicationMenu(null);
+  app.whenReady().then(() => {
+    const { theme } = loadSettings();
+    nativeTheme.themeSource = THEMES.includes(theme) ? theme : 'light';
+    guardPermissions();
+    openWindow(launch);
+    setTimeout(lookForUpdate, 4000).unref();
+  });
+  app.on('window-all-closed', quitIfDone);
+  app.on('will-quit', () => { windows.forEach(endSession); tunnels.forEach((t) => t.close()); });
+}

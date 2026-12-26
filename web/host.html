@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>CookSesh</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="vendor/inter.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="host">
+<header class="top"><nav>
+  <div class="brand"><img src="icon.svg" alt="">CookSesh</div>
+  <div class="grow"></div>
+  <button id="update" type="button" class="soft" data-icon="gift" hidden><span>Update ready</span></button>
+  <button id="new-window" type="button" data-icon="app-window" hidden><span>New session</span></button>
+  <button id="theme" type="button" class="theme" title="Switch between light and dark" aria-label="Switch between light and dark"><span class="ico" data-icon="moon"></span><span class="ico" data-icon="sun"></span></button>
+  <button id="settings-open" type="button" data-icon="settings" title="Settings" aria-label="Settings"></button>
+</nav></header>
+
+<main id="home" hidden>
+  <section class="hero" id="hero">
+    <div class="hero-copy"><h1>What are we cooking?</h1><p>Open a folder, start a sesh, send the link. Friends join from any browser.</p></div>
+    <canvas id="pot" aria-hidden="true"></canvas>
+    <img class="pot-flat" src="icon.svg" alt="">
+    <div class="drop-note" aria-hidden="true"><span class="ico" data-icon="folder-open"></span>Drop the folder in the pot</div>
+  </section>
+  <div class="home-grid">
+    <form id="start-form" class="card">
+      <label class="label" for="folder">Project folder</label>
+      <div class="row"><input id="folder" type="text" list="folders" spellcheck="false" autocomplete="off" placeholder="Choose a folder, or drop one anywhere"><datalist id="folders"></datalist><button id="browse" class="line" type="button" data-icon="folder-open"><span>Browse</span></button></div>
+      <fieldset class="choices">
+        <legend class="label">Open</legend>
+        <label class="choice"><input type="radio" name="mode" value="claude"><span class="ico" data-icon="sparkles"></span><b>Claude Code</b><small>A new chat in this folder</small></label>
+        <label class="choice"><input type="radio" name="mode" value="claude-resume"><span class="ico" data-icon="history"></span><b>Resume a chat</b><small>Pick an earlier Claude chat</small></label>
+        <label class="choice"><input type="radio" name="mode" value="terminal"><span class="ico" data-icon="square-terminal"></span><b>Terminal</b><small>A command prompt</small></label>
+      </fieldset>
+      <label class="switch" id="bypass-row"><span>Bypass permissions<small>Claude works without asking before each step</small></span><input id="bypass" type="checkbox" role="switch"></label>
+      <div id="start-error" class="alert" role="alert" hidden><span id="start-error-text"></span><button id="start-help" class="line" type="button" data-icon="arrow-up-right" hidden><span>How to install it</span></button></div>
+      <button id="start" class="primary big" type="submit" data-icon="flame"><span>Start the sesh</span></button>
+    </form>
+    <section class="card recents"><h2 class="label" data-icon="history">Recent sessions</h2><div id="recents"></div></section>
+  </div>
+  <p class="home-foot">Joining someone else's sesh? Enter their room ID at <button id="join-site" type="button" class="textlink"></button><span id="version"></span></p>
+</main>
+
+<main id="session" class="session" hidden>
+  <div class="heading">
+    <h1 id="title"></h1><span id="live" class="pill"></span><span id="lock-pill" class="pill starting" data-icon="lock" hidden>Locked</span><div class="grow"></div>
+    <button id="screen-toggle" type="button" class="line" data-icon="monitor-up"><span>Share screen</span></button>
+    <button id="share-toggle" type="button" class="line"><span></span></button>
+    <button id="invite-open" type="button" class="primary" data-icon="user-plus"><span>Invite</span></button>
+  </div>
+  <div class="layout">
+    <section class="console" id="console">
+      <div class="bar"><span class="ico" data-icon="square-terminal"></span><b id="kind"></b><span class="light"></span><div class="grow"></div>
+        <button id="find" type="button" data-icon="search" title="Find in the terminal (Ctrl+Shift+F)" aria-label="Find in the terminal"></button>
+        <button id="save-text" type="button" data-icon="download" title="Save the terminal as a text file" aria-label="Save the terminal as a text file"></button>
+        <span class="divider"></span>
+        <button id="smaller" type="button" data-icon="minus" title="Smaller text (Ctrl -)" aria-label="Smaller text"></button>
+        <button id="reset-size" type="button" title="Normal text size (Ctrl 0)"></button>
+        <button id="bigger" type="button" data-icon="plus" title="Bigger text (Ctrl +)" aria-label="Bigger text"></button>
+        <span class="divider"></span>
+        <button id="point" type="button" data-icon="mouse-pointer-click" title="Point at something: click here, then click the spot. Or hold Alt and click." aria-label="Point at something for everyone"></button>
+        <span class="react" id="react"></span>
+        <span class="divider"></span>
+        <button id="detach" type="button" data-icon="external-link" title="Open the terminal in its own window" aria-label="Open the terminal in its own window"></button>
+        <button id="focus" type="button" data-icon="maximize" title="Focus on the terminal" aria-label="Focus on the terminal"></button>
+      </div>
+      <div class="term-wrap"><div id="term-box" class="term-box" aria-label="Terminal"></div>
+        <div id="away" class="away-note" hidden><strong>The terminal is in its own window</strong><p>Close that window to bring it back here. Nothing stops running.</p><div class="row"><button id="show-detached" class="line" type="button" data-icon="app-window"><span>Show it</span></button><button id="dock" class="primary" type="button" data-icon="arrow-right"><span>Bring it back</span></button></div></div></div>
+      <div class="turns" id="turns"><div class="turn-text"><strong id="turn-main"></strong><small id="turn-sub"></small></div><div id="turn-buttons" class="row"></div></div>
+    </section>
+    <aside id="side" class="card side">
+      <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="people" data-icon="users"><span>People</span><span id="count" class="count">1</span></button><button type="button" role="tab" data-tab="chat" data-icon="message-circle"><span>Chat</span><span id="unread" class="count hot" hidden></span></button></div>
+      <div class="pane" data-pane="people">
+        <div id="waiting" aria-live="polite"></div>
+        <div id="people"></div>
+        <div id="nobody" class="nobody"><img src="icon.svg" alt="" width="44" height="44"><strong>Just you for now</strong><p id="nobody-text">Send your invite and they'll show up here.</p><button id="copy-invite" class="line" type="button" data-icon="copy"><span>Copy invite link</span></button></div>
+        <div class="grow"></div>
+        <div class="access"><label class="label small" for="default-role">New guests start as</label><select id="default-role"></select>
+          <label class="switch"><span>Ask me before anyone joins</span><input id="ask-first" type="checkbox" role="switch"></label>
+          <label class="switch"><span>Lock the room<small>Nobody new can join</small></span><input id="locked" type="checkbox" role="switch"></label></div>
+      </div>
+      <div class="pane chat" data-pane="chat"><div id="chat-list" class="chat-list" role="log"></div><form id="chat-form" class="chat-form"><textarea rows="1" maxlength="600" placeholder="Message everyone" aria-label="Message everyone"></textarea><button class="primary" type="submit" data-icon="send" title="Send" aria-label="Send"></button></form></div>
+    </aside>
+  </div>
+</main>
+
+<dialog id="invite">
+  <button class="close" type="button" data-close data-icon="x" title="Close" aria-label="Close"></button>
+  <h2>Invite people</h2>
+  <p>They open the link in any browser, on a phone or computer. The same invite keeps working when you stop and start sharing.</p>
+  <div class="row"><input id="link" type="text" readonly aria-label="Invite link"><button id="copy-link" class="primary" type="button" data-icon="copy"><span>Copy</span></button></div>
+  <p id="invite-note" class="alert" hidden></p>
+  <div class="pass-wrap"><div class="pass" id="pass">
+    <dl class="codes"><dt>Room ID</dt><dd id="room-id"></dd><dt>Password</dt><dd id="room-pass"></dd><dd class="where">Enter these at <b id="site"></b></dd></dl>
+    <img id="qr" alt="QR code for the invite link" width="150" height="150">
+  </div></div>
+  <div class="row"><button id="copy-all" class="line" type="button" data-icon="copy"><span>Copy the whole invite</span></button><button id="copy-codes" class="line" type="button" data-icon="copy"><span>Copy ID and password</span></button></div>
+  <div class="foot-row"><button id="new-link" type="button" data-icon="refresh-cw"><span>Make a new link</span></button><small id="new-link-note">The old link and password will stop working.</small></div>
+</dialog>
+
+<dialog id="picker" class="wide">
+  <button class="close" type="button" data-close data-icon="x" title="Close" aria-label="Close"></button>
+  <h2>Share your screen</h2><p>Guests see it next to the terminal. Only you can share.</p>
+  <div id="sources" class="sources"></div>
+</dialog>
+
+<dialog id="settings">
+  <button class="close" type="button" data-close data-icon="x" title="Close" aria-label="Close"></button>
+  <h2>Settings</h2>
+  <form id="settings-form" method="dialog"><label class="label" for="my-name">Your name</label><input id="my-name" type="text" maxlength="40"><p>Guests see this name from your next session on.</p>
+    <fieldset class="themes"><legend class="label">Look</legend><label><input type="radio" name="theme" value="light"><span class="ico" data-icon="sun"></span>Light</label><label><input type="radio" name="theme" value="dark"><span class="ico" data-icon="moon"></span>Dark</label><label><input type="radio" name="theme" value="system"><span class="ico" data-icon="monitor"></span>Same as Windows</label></fieldset>
+    <div class="options"><label class="switch"><span>Play a sound<small>When someone knocks or asks for something</small></span><input id="opt-sounds" type="checkbox" role="switch"></label>
+      <label class="switch"><span>Show a notification<small>When that happens while you're in another app</small></span><input id="opt-notify" type="checkbox" role="switch"></label>
+      <label class="switch"><span>Tell me about new versions<small>Checks GitHub when CookSesh opens</small></span><input id="opt-updates" type="checkbox" role="switch"></label></div>
+    <button class="primary big" type="submit"><span>Done</span></button><small id="about" class="about"></small></form>
+</dialog>
+
+<dialog id="ended"><h2>Session ended</h2><p>The terminal was closed and sharing has stopped.</p><button id="again" class="primary big" type="button"><span>Back to start</span></button></dialog>
+<div id="toast" role="status"></div>
+
+<script src="vendor/icons.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-webgl.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-search.js"></script>
+<script src="vendor/home3d.js"></script>
+<script src="common.js"></script>
+<script src="termview.js"></script>
+<script src="host-term.js"></script>
+<script src="screen-host.js"></script>
+<script src="host.js"></script>
+</body>
+</html>
