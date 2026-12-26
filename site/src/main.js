@@ -94,7 +94,7 @@ $('ticket').addEventListener('submit', async (e) => {
     if (!found) { stopWaiting(); return refuse("That password doesn't open this room.", pass); }
     // Only ever go to a tunnel address, whatever the box says.
     if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(found.url || '') && await isUp(found.url)) {
-      if (turn === waiting) enter(`${found.url}/#${code}.${encodeURIComponent(name.value.trim() || 'Guest')}`);
+      if (turn === waiting) enter(`${found.url}/#${code}.${encodeURIComponent(name.value.trim() || 'Guest')}${found.v >= 2 ? await proof(id, found.url) : ''}`);
       return;
     }
     if (turn !== waiting) return;
@@ -104,6 +104,22 @@ $('ticket').addEventListener('submit', async (e) => {
     await sleep(tries < 30 ? 4000 : 15_000);
   }
 });
+// A key made and kept in this browser. A host who marked you as a trusted friend
+// recognises you by it, and you skip the knock. The proof fits only this room at
+// this address, so nobody can use it to get in somewhere else in your name.
+async function proof(id, url) {
+  try {
+    const { subtle } = crypto;
+    const curve = { name: 'ECDSA', namedCurve: 'P-256' };
+    const db = await new Promise((ok, no) => { const r = indexedDB.open('cooksesh', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    const ask = (mode, fn) => new Promise((ok, no) => { const r = fn(db.transaction('keys', mode).objectStore('keys')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    let pair = await ask('readonly', (s) => s.get('me'));
+    if (!pair) { pair = await subtle.generateKey(curve, false, ['sign', 'verify']); await ask('readwrite', (s) => s.put(pair, 'me')); }
+    const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(`cooksesh-friend:${id}:${url}`));
+    const text = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return `.${text(await subtle.exportKey('raw', pair.publicKey))}.${text(sig)}`;
+  } catch { return ''; } // private mode, or an old browser: you knock like everyone else
+}
 function stopWaiting() {
   waiting++;
   $('ticket').classList.remove('waiting');
