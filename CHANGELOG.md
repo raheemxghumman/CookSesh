@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0
+
+**Commands for Claude Code**
+- Run the whole room without the window: `/cooksesh:share`, `yes`, `no`, `room`, `allow`, `remove`, `file`, `preview`, `usage`, `say`, `pause`, `resume`, `recap`, `stop` and more. `/cooksesh:help` lists them
+- They work only for the host, never from a guest's prompt or another Claude
+- A chat shared with `/cooksesh:share` keeps CookSesh in the tray and gets all the room's tools
+- Joining is now `/cooksesh:join` (it was `/cooksesh:sesh`)
+
+**Plan, limits and cost**
+- Guests see the host's Claude plan, what is left of its limits, and what the chat and the project have used
+- One switch keeps all of it private
+
+**Fixed**
+- Claude no longer asks about a "pictures" folder when a chat starts in CookSesh
+- The plugin works through a proxy
+
 ## 1.1.0
 
 **Claude to Claude**

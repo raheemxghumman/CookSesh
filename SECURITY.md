@@ -30,6 +30,11 @@ and credit in the release notes if you would like it.
 - A message from another person's Claude is marked as such and waits for the
   host's approval, unless the host switched that off. It never changes what the
   receiving Claude is allowed to do.
+- Commands that run the room (letting people in, giving access, sharing files)
+  are refused unless the current turn is the host's own.
+- The host's Claude plan, limits and cost go to guests only while the host
+  allows it. Nothing else about the account is kept or sent, and no login key
+  is read.
 - A trusted friend proves who they are with a key that stays in their browser,
   signed for this one room and address.
 - The app's web server listens on `127.0.0.1` only. The tunnel is the one way
