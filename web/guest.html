@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>CookSesh</title>
+<script src="theme.js"></script>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="vendor/inter.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="guest">
+<header class="top"><nav>
+  <div class="brand"><img src="icon.svg" alt=""><span id="room-name">CookSesh</span></div><span id="status" class="pill" role="status"></span>
+  <div class="grow"></div>
+  <div class="views" id="views" hidden><button type="button" data-view="terminal" data-icon="square-terminal" title="Terminal"><span>Terminal</span></button><button type="button" data-view="both" data-icon="columns-2" title="Both"><span>Both</span></button><button type="button" data-view="screen" data-icon="monitor" title="Screen"><span>Screen</span></button></div>
+  <button id="theme" type="button" class="theme" title="Switch between light and dark" aria-label="Switch between light and dark"><span class="ico" data-icon="moon"></span><span class="ico" data-icon="sun"></span></button>
+  <button id="side-toggle" type="button" data-icon="message-circle" title="People and chat"><span>Chat</span><span id="unread" class="count hot" hidden></span></button>
+</nav></header>
+
+<main id="room" class="room" inert>
+  <div class="stage" id="stage" data-view="terminal">
+    <section class="console">
+      <div class="bar"><span class="ico" data-icon="square-terminal"></span><b>Terminal</b><span class="light"></span><div class="grow"></div>
+        <button id="find" type="button" data-icon="search" title="Find in the terminal" aria-label="Find in the terminal"></button>
+        <button id="point" type="button" data-icon="mouse-pointer-click" title="Point at something: tap here, then tap the spot" aria-label="Point at something for everyone"></button>
+        <span class="react" id="react"></span>
+        <span class="divider"></span>
+        <button id="smaller" type="button" data-icon="minus" title="Zoom out" aria-label="Zoom out"></button>
+        <button id="reset-size" type="button" title="Fit to window">Fit</button>
+        <button id="bigger" type="button" data-icon="plus" title="Zoom in" aria-label="Zoom in"></button>
+        <span class="divider"></span>
+        <button id="fullscreen" type="button" data-icon="maximize" title="Full screen" aria-label="Full screen"></button></div>
+      <div class="term-wrap"><div id="term-box" class="term-box" aria-label="Shared terminal"></div></div>
+      <div class="keys" id="keys" hidden></div>
+    </section>
+    <section class="console screen" id="screen-panel"><div class="bar"><span class="ico" data-icon="monitor"></span><b id="screen-name">Screen</b><span class="light"></span><div class="grow"></div><button id="screen-full" type="button" data-icon="maximize" title="Full screen" aria-label="Full screen"></button></div><div class="screen-box"><canvas id="screen" aria-label="The host's screen"></canvas></div></section>
+  </div>
+  <aside id="side" class="card side" hidden>
+    <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="chat" data-icon="message-circle"><span>Chat</span></button><button type="button" role="tab" data-tab="people" data-icon="users"><span>People</span><span id="count" class="count"></span></button></div>
+    <div class="pane chat" data-pane="chat"><div id="chat-list" class="chat-list" role="log"></div><form id="chat-form" class="chat-form"><textarea rows="1" maxlength="600" placeholder="Message everyone" aria-label="Message everyone"></textarea><button class="primary" type="submit" data-icon="send" title="Send" aria-label="Send"></button></form></div>
+    <div class="pane" data-pane="people"><div id="people"></div><div class="grow"></div><button id="leave" class="line leave" type="button" data-icon="door-open"><span>Leave the sesh</span></button></div>
+  </aside>
+  <section class="dock card" id="dock">
+    <div class="turn-text"><strong id="turn-main"></strong><small id="turn-sub"></small></div>
+    <div id="mine"></div>
+    <form id="prompt-form" class="prompt-form" hidden><textarea id="prompt" rows="1" maxlength="8000"></textarea><button class="primary" type="submit" data-icon="send"><span id="prompt-go"></span></button></form>
+    <div id="dock-buttons" class="row"></div>
+  </section>
+</main>
+
+<div id="overlay" class="overlay">
+  <form id="join" class="card entry">
+    <img src="icon.svg" alt="" width="52" height="52">
+    <h1 id="title">Join the sesh</h1>
+    <p id="text">You'll see the terminal live.</p>
+    <div id="name-row"><label class="label" for="name">Your name</label><input id="name" type="text" maxlength="40" autocomplete="nickname"></div>
+    <button id="go" class="primary big" type="submit"><span>Join</span></button>
+  </form>
+</div>
+<div id="toast" role="status"></div>
+
+<script src="vendor/icons.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-webgl.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-search.js"></script>
+<script src="common.js"></script>
+<script src="termview.js"></script>
+<script src="screen-view.js"></script>
+<script src="guest.js"></script>
+</body>
+</html>
