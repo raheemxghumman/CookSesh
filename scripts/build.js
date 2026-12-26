@@ -36,7 +36,7 @@ function icns(pngs) {
     icon: mac ? icon : path.join(root, 'web', 'icon.ico'), appCopyright: 'MIT License', appBundleId: 'com.cooksesh.app', appCategoryType: 'public.app-category.developer-tools',
     extendInfo: { NSMicrophoneUsageDescription: 'For voice chat with the people in your session.' },
     ignore: [
-      /^\/(test|scripts|dist|site|docs|native|plugin|plugin-src|\.github|\.claude-plugin|\.git)($|\/)/, /^\/web\/3d($|\/)/, /^\/shared\/(pot3d\.js|letters\.json)$/, /\.(pdb|map|ts)$/,
+      /^\/(test|scripts|dist|site|docs|native|plugin-src|\.github|\.claude-plugin|\.git)($|\/)/, /^\/web\/3d($|\/)/, /^\/plugin\/(server\.js|hook\.js|hooks)($|\/)/, /^\/shared\/(pot3d\.js|letters\.json)$/, /\.(pdb|map|ts)$/,
       /node-pty\/(src|deps|third_party)/, (p) => { const m = /node-pty\/prebuilds\/([^/]+)/.exec(p); return !!m && m[1] !== `${platform}-${arch}`; },
     ].reduce((all, rule) => (p) => all(p) || (rule instanceof RegExp ? rule.test(p) : rule(p)), () => false),
   });

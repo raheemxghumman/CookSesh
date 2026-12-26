@@ -21,6 +21,8 @@ const { startPreview, answers } = require('./preview');
 const { setFriend } = require('./friends');
 const { looksSecret } = require('./activity');
 const { recap } = require('./recap');
+const { Control } = require('./control');
+const { Usage, hasStatusLine } = require('./usage');
 
 const TESTING = !!process.env.COOKSESH_DATA; // a separate profile, and no questions asked through system dialogs
 
@@ -36,7 +38,8 @@ const detached = new Map(); // the same, for terminals in a window of their own
 function parseArgs(argv, workingDir) {
   const value = (name) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   const attach = Number(value('attach')); // share a chat that is open in another window
-  if (Number.isInteger(attach) && attach > 0) return { attach };
+  // --quiet: asked for from Claude Code itself, so the window stays in the tray.
+  if (Number.isInteger(attach) && attach > 0) return { attach, quiet: argv.includes('--quiet') };
   const mode = value('mode');
   if (!MODES.includes(mode)) return null;
   return { mode, bypass: argv.includes('--bypass'), cwd: path.resolve(workingDir, value('cwd') || '.') };
@@ -50,7 +53,7 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
   const defaults = {
     cwd: os.homedir(), mode: 'claude', bypass: false, askFirst: true, defaultRole: 'view', theme: 'light',
-    name: os.userInfo().username, fontSize: 15, sounds: true, notify: true, done: true, updates: true, shareChanges: true, friends: [], recents: [], window: null,
+    name: os.userInfo().username, fontSize: 15, sounds: true, notify: true, done: true, updates: true, shareChanges: true, shareUsage: true, friends: [], recents: [], window: null,
   };
   try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { return defaults; }
 }
@@ -115,8 +118,11 @@ function openWindow(options) {
   const ctx = { win, options, session: null, tunnel: null, live: 'off', error: '', entry: null, room: null, hooks: null, term: win, away: null, log: null, preview: null };
   const id = win.webContents.id;
   windows.set(id, ctx);
+  if (options?.quiet) { ctx.inTray = true; syncTray(); }
 
-  win.once('ready-to-show', () => { if (options || loadSettings().window?.maximized) win.maximize(); win.show(); });
+  win.once('ready-to-show', () => {
+    if (options?.quiet) return;
+    if (options || loadSettings().window?.maximized) win.maximize(); win.show(); });
   win.on('focus', () => win.flashFrame(false));
   win.on('show', () => { ctx.inTray = false; syncTray(); });
   // A page that no longer answers can't ask, and must not keep its window open.
@@ -244,8 +250,12 @@ function endSession(ctx) {
   closeTunnel(ctx);
   ctx.log?.close();
   ctx.log = null;
+  ctx.usage?.close();
+  ctx.usage = null;
   ctx.session?.dispose();
   ctx.hooks?.close();
+  if (ctx.doorFile) fs.rmSync(ctx.doorFile, { force: true });
+  ctx.doorFile = null;
   ctx.session = ctx.hooks = ctx.entry = ctx.room = null;
   ctx.term = ctx.win;
   ctx.away?.destroy();
@@ -491,7 +501,11 @@ function hasClaude() {
 handle('start', async (ctx, o) => {
   if (ctx.session || ctx.starting) return { error: 'Already running.' };
   ctx.starting = true;
-  try { return await startSession(ctx, o); } finally { ctx.starting = false; }
+  try {
+    const r = await startSession(ctx, o);
+    if (r.error && ctx.inTray) showWindow(ctx.win); // it needs a person after all
+    return r;
+  } finally { ctx.starting = false; }
 });
 
 // What would be started, or why it can't be.
@@ -532,19 +546,19 @@ async function startSession(ctx, o) {
     o = { ...o, cols: source.cols, rows: source.rows };
   }
 
-  const hooks = mode === 'terminal' || chat ? null : await startHooks(app.getPath('userData'), (e) => ctx.session?.claudeEvent(e), (name, args) => {
-    if (!ctx.session) throw new Error('The session is over.');
-    return ctx.session.claudes.call('host', name, args);
-  }).catch(() => null);
   // Pictures guests attach. Emptied when the session ends (room.js).
   const dropDir = path.join(app.getPath('userData'), 'pictures');
   try { fs.mkdirSync(dropDir, { recursive: true }); } catch { /* prompts still work, without pictures */ }
+  const hooks = mode === 'terminal' ? null : await startHooks(app.getPath('userData'), (e) => { if (chat) return; ctx.session?.claudeEvent(e); ctx.usage?.chat(e.session_id, e.transcript_path); }, async (name, args) => {
+    if (!ctx.session) throw new Error('The session is over.');
+    return name === 'control_room' ? ctx.control.call(args) : ctx.session.claudes.call('host', name, args);
+  }, { pictures: dropDir, onStatus: chat || hasStatusLine(cwd) ? null : (m) => ctx.usage?.status(m) }).catch(() => null);
   let session;
   try {
     session = new Room({
       cwd, mode, bypass, askFirst: settings.askFirst, defaultRole: settings.defaultRole, hostName: settings.name,
-      resumeId: recent?.sessionId, settingsFile: hooks?.file, mcpFile: hooks?.mcpFile,
-      dropDir: mode === 'terminal' ? null : dropDir, source, friends: settings.friends, shareChanges: settings.shareChanges,
+      resumeId: recent?.sessionId, settingsFile: hooks?.file, mcpFile: hooks?.mcpFile, pluginDir: hooks?.pluginDir,
+      dropDir: mode === 'terminal' ? null : dropDir, source, friends: settings.friends, shareChanges: settings.shareChanges, shareUsage: settings.shareUsage,
     });
     session.on('host', (m) => send(ctx, 'term', m, ctx.term));
     session.on('state', () => pushState(ctx));
@@ -567,7 +581,7 @@ async function startSession(ctx, o) {
     session.on('prompt', (p) => onPrompt(ctx, p));
     session.on('need-key', () => send(ctx, 'screen-key'));
     session.on('screen-off', () => send(ctx, 'screen-off'));
-    session.on('request', (who) => nudge(ctx, `${who} wants to join`, 'Open CookSesh to let them in.'));
+    session.on('request', (who) => nudge(ctx, `${who} wants to join`, ctx.session?.isClaude ? 'Click to open CookSesh, or type /cooksesh:yes in Claude Code.' : 'Open CookSesh to let them in.'));
     session.on('exit', () => { closeTunnel(ctx); ctx.term = ctx.win; ctx.away?.destroy(); send(ctx, 'exited'); });
     session.start(o.cols, o.rows);
   } catch (e) {
@@ -578,10 +592,17 @@ async function startSession(ctx, o) {
   }
   ctx.session = session;
   ctx.hooks = hooks;
+  ctx.control = controlFor(ctx);
+  ctx.usage = mode === 'terminal' ? null : new Usage(cwd, (u) => { if (ctx.session === session) session.setUsage(u); });
   ctx.term = ctx.win;
   ctx.attached = chat?.pid || null;
   if (chat) {
-    ctx.log = new ChatLog(chat.pid, (e) => { if (ctx.session === session) session.claudeEvent(e); });
+    if (hooks) openDoor(ctx, chat.pid, hooks.toolsUrl);
+    ctx.log = new ChatLog(chat.pid, (e) => {
+      if (ctx.session !== session) return;
+      session.claudeEvent(e);
+      ctx.usage?.chat(e.session_id, ctx.log?.file);
+    });
     ctx.entry = null; // it stays that window's chat, so it is not offered again from the start screen
   } else ctx.entry = newEntry({ ...want, cwd, mode, bypass });
   if (recent) ctx.entry.id = recent.id;
@@ -595,6 +616,43 @@ async function startSession(ctx, o) {
   await useRoom(ctx, (!taken && recent?.room) || newRoom());
   startSharing(ctx);
   return { ok: true, name, mode, hostName: settings.name, attached: !!chat };
+}
+
+// ---------- running the room from Claude Code (control.js) ----------
+
+const controlFor = (ctx) => new Control(ctx.session, {
+  live: () => ctx.live,
+  async start() {
+    startSharing(ctx);
+    for (let i = 0; i < 45 * 5 && ctx.live === 'starting'; i++) await sleep(200);
+    return ctx.live;
+  },
+  copy(text) { if (TESTING) return false; clipboard.writeText(text); return true; },
+  stop() {
+    if (!ctx.inTray) { stopSharing(ctx); return; }
+    // Nobody ever saw this window, so nothing of it should stay behind.
+    setTimeout(() => { ctx.leaving = true; if (!ctx.win.isDestroyed()) ctx.win.close(); }, 400);
+  },
+  invite: () => ({ url: ctx.direct || linkFor(ctx.room), id: pretty(ctx.room.id), pass: pretty(ctx.room.pass) }),
+  shareUsage(on) { saveSettings({ shareUsage: on }); ctx.session.setShareUsage(on); },
+  newLink: () => newLink(ctx),
+  preview: (port) => (port ? openPreview(ctx, port) : stopPreview(ctx)),
+  async recap() {
+    const r = await writeRecap(ctx, path.join(TESTING ? app.getPath('userData') : app.getPath('documents'), recapName(ctx)));
+    if (r.error) throw new Error(r.error);
+    return r.file;
+  },
+});
+// A running chat was not started by this app, so its plugin finds the way here
+// through a file only this user can read.
+function openDoor(ctx, pid, url) {
+  const dir = path.join(process.env.COOKSESH_HOME || path.join(os.homedir(), '.cooksesh'), 'live');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `host-${pid}.json`);
+    fs.writeFileSync(file, JSON.stringify({ url }), { mode: 0o600 });
+    ctx.doorFile = file;
+  } catch { /* the window still does everything */ }
 }
 
 handle('running', runningChats);
@@ -668,14 +726,19 @@ handle('share-files', async (ctx, paths) => {
 });
 handle('is-secret', (_ctx, paths) => (Array.isArray(paths) ? paths : []).filter((p) => looksSecret(String(p))).map((p) => path.basename(p)));
 
-handle('save-recap', async (ctx, forGuests) => {
+const titleOf = (ctx) => ctx.win.getTitle().replace(/ - CookSesh$/, '');
+const recapName = (ctx) => `${titleOf(ctx).replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'sesh'} recap ${new Date().toLocaleString('sv').slice(0, 16).replace(':', '.')}.md`;
+async function writeRecap(ctx, file) {
   const s = ctx.session;
-  if (!s) return null;
-  const title = ctx.win.getTitle().replace(/ - CookSesh$/, '');
+  const title = titleOf(ctx);
   const text = recap({
     title, startedAt: s.startedAt, people: s.everyone(), turns: s.activity.turns, changes: s.activity.changes, files: s.files, notes: s.claudes.notes, talk: s.claudes.talk, chat: s.chat,
   });
-  const name = `${title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'sesh'} recap ${new Date().toLocaleString('sv').slice(0, 16).replace(':', '.')}.md`;
+  try { await fs.promises.writeFile(file, text); return { file }; } catch (e) { return { error: e.message }; }
+}
+handle('save-recap', async (ctx, forGuests) => {
+  if (!ctx.session) return null;
+  const name = recapName(ctx);
   let file;
   if (forGuests || TESTING) {
     const dir = path.join(app.getPath('userData'), 'recaps');
@@ -683,7 +746,9 @@ handle('save-recap', async (ctx, forGuests) => {
     file = path.join(dir, name);
   } else file = (await dialog.showSaveDialog(ctx.win, { title: 'Save the recap', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Markdown', extensions: ['md'] }] })).filePath;
   if (!file) return null;
-  try { await fs.promises.writeFile(file, text); if (forGuests) s.addFile(file); return { file }; } catch (e) { return { error: e.message }; }
+  const r = await writeRecap(ctx, file);
+  if (forGuests && r.file) ctx.session.addFile(file);
+  return r;
 });
 
 listen('screen-frame', (ctx, key, time, data) => ctx.session?.screenFrame(!!key, Number(time), new Uint8Array(data)));
@@ -697,6 +762,7 @@ listen('save', (ctx, patch) => {
   if (patch?.fontSize) clean.fontSize = Math.max(8, Math.min(32, Number(patch.fontSize) || 15));
   for (const k of ['sounds', 'notify', 'updates', 'done']) if (typeof patch?.[k] === 'boolean') clean[k] = patch[k];
   if (typeof patch?.shareChanges === 'boolean') { clean.shareChanges = patch.shareChanges; ctx.session?.setShareChanges(patch.shareChanges); }
+  if (typeof patch?.shareUsage === 'boolean') { clean.shareUsage = patch.shareUsage; ctx.session?.setShareUsage(patch.shareUsage); }
   if (typeof patch?.forget === 'string') {
     clean.friends = loadSettings().friends.filter((f) => f.key !== patch.forget);
     for (const c of windows.values()) if (c.session) { c.session.friends = clean.friends; for (const g of c.session.guests.values()) if (g.friend?.key === patch.forget) g.friend.trusted = false; pushState(c); }

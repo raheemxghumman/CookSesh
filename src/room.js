@@ -54,6 +54,8 @@ class Room extends Session {
     this.startedAt = Date.now();
     this.met = [];
     this.shareChanges = options.shareChanges ?? true;
+    this.usage = null; // the host's plan, limits and cost (usage.js)
+    this.shareUsage = options.shareUsage ?? true;
     this.friends = options.friends || []; // { key, name, role }
     this.where = null; // { id, url } of the room right now; what a friend's proof is about
     this.activity = new Activity(this.cwd, (news) => this._feed(news));
@@ -397,8 +399,10 @@ class Room extends Session {
       }
       if (!this.running.msg) this.claudes.human();
       const by = this.running.name === 'Host' ? this.hostName : this.running.name;
-      this.activity.prompt(by, item ? item.text : e.prompt, e.at);
-      this.emit('prompt', { sessionId: e.session_id, text: item ? item.text : e.prompt });
+      // The host's own commands to CookSesh are not part of the conversation.
+      const command = !item && /^\/cooksesh:/.test(e.prompt || '');
+      if (!command) this.activity.prompt(by, item ? item.text : e.prompt, e.at);
+      if (!command) this.emit('prompt', { sessionId: e.session_id, text: item ? item.text : e.prompt });
       this._changed();
     } else if (['Stop', 'StopFailure', 'Interrupt'].includes(e.hook_event_name)) {
       const { msg } = this.running || {};
@@ -474,6 +478,9 @@ class Room extends Session {
     for (const g of this.guests.values()) if (g.ws && g.role) this._feedAll(g.ws);
     this._changed();
   }
+
+  setUsage(u) { this.usage = u; this._changed(); }
+  setShareUsage(on) { this.shareUsage = !!on; this._changed(); }
 
   // ---------- voting on suggestions ----------
 
@@ -735,7 +742,7 @@ class Room extends Session {
     return {
       claude: { on: this.isClaude && this.claudeOn, room: this.isClaude, busy: this.busy, by: this.running?.name || '', blocked: this.blocked },
       paused: this.guestsPaused, screen: !!this.screen, attached: !!this.source,
-      files: this.files.map(({ id, name, size, by, at }) => ({ id, name, size, by, at })), shareChanges: this.shareChanges,
+      files: this.files.map(({ id, name, size, by, at }) => ({ id, name, size, by, at })), shareChanges: this.shareChanges, shareUsage: this.shareUsage,
       claudes: this.claudes.state(), notes: this.claudes.notes, voice: this.voice.state(),
     };
   }
@@ -743,7 +750,7 @@ class Room extends Session {
   state() {
     const common = this._common();
     return {
-      ...super.state(), ...common, claude: { ...common.claude, text: this.running?.text || '' }, defaultRole: this.defaultRole, keyboard: this.keyboard, locked: this.locked,
+      ...super.state(), ...common, claude: { ...common.claude, text: this.running?.text || '' }, usage: this.usage, defaultRole: this.defaultRole, keyboard: this.keyboard, locked: this.locked,
       guests: [...this.guests.values()].map((g) => ({ id: g.id, name: g.name, role: g.role || this.defaultRole, asks: g.asks || null, connected: !!g.ws, status: this._status(g), friend: g.friend ? (g.friend.trusted ? 'yes' : 'can') : '' })),
       queue: this.queue.map(({ id, name, text, images = [], msg }) => ({ id, name, text, images, claude: !!msg, sending: this.injecting?.id === id })),
       suggestions: this._ranked().map(({ id, name, text, images, votes }) => ({ id, name, text, images, votes: votes.size })),
@@ -762,7 +769,7 @@ class Room extends Session {
     for (const g of this.guests.values()) {
       if (!g.ws || !g.role) continue;
       this._send(g.ws, {
-        t: 'room', ...this._common(), people, preview: this.preview?.live === 'on' ? { port: this.preview.port, url: this.preview.url } : null,
+        t: 'room', ...this._common(), usage: this.shareUsage ? this.usage : null, people, preview: this.preview?.live === 'on' ? { port: this.preview.port, url: this.preview.url } : null,
         suggestions: this._ranked().map((s) => ({ id: s.id, name: s.name, text: s.text, votes: s.votes.size, voted: s.votes.has(g.id), mine: s.guestId === g.id })), invite: this.invite, keyboard: this.guests.get(this.keyboard)?.name || null,
         you: { id: g.id, name: g.name, role: g.role, keyboard: this.keyboard === g.id, held: !!g.held, asks: g.asks || null },
         queue: this.queue.map((q) => ({ id: q.id, name: q.name, mine: q.guestId === g.id, text: q.guestId === g.id ? q.text : undefined, sending: this.injecting === q })),

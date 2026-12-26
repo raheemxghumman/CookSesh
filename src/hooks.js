@@ -11,11 +11,28 @@ const { TOOLS, HOST_TOOLS, READ_ONLY, answer } = require('../shared/claude-tools
 
 const EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Interrupt', 'SessionEnd'];
 const EDITS = 'Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell';
+const PLUGIN = path.join(__dirname, '..', 'plugin');
 const MAX_BODY = 16_000_000; // an edit of a big file comes with the whole file
+// A folder in the way permission rules want it: //c/Users/... on Windows, //home/... elsewhere.
+const ruleFor = (dir) => `Read(/${path.resolve(dir).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`)}/**)`;
 const key = () => `/${crypto.randomBytes(24).toString('base64url')}`;
 
-function startHooks(dir, onEvent, onTool = null) {
-  const [events, tools] = [key(), key()];
+// The plugin's commands, for the Claude this app starts. Without the plugin's own
+// server and hooks: that Claude has the room's tools from here.
+function commandsOnly(dir) {
+  const to = path.join(dir, 'claude-plugin');
+  const { mcpServers: _m, ...about } = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
+  fs.mkdirSync(path.join(to, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(to, '.claude-plugin', 'plugin.json'), JSON.stringify(about));
+  // Joining somebody else's room is not for a Claude that sits in one already.
+  fs.cpSync(path.join(PLUGIN, 'skills'), path.join(to, 'skills'), { recursive: true, filter: (f) => !/[\\/](join|leave)$/.test(f) });
+  return to;
+}
+
+// pictures: the folder with what guests attach; Claude may read it without asking.
+// onStatus: gets what Claude Code tells its status line (limits, cost). Nothing is drawn there.
+function startHooks(dir, onEvent, onTool = null, { pictures = '', onStatus = null } = {}) {
+  const [events, tools, status] = [key(), key(), key()];
   const read = (req, fn) => {
     const parts = [];
     let size = 0;
@@ -32,6 +49,7 @@ function startHooks(dir, onEvent, onTool = null) {
       });
       return;
     }
+    if (req.method === 'POST' && onStatus && req.url === status) { read(req, (m) => { res.writeHead(200).end(); try { if (m) onStatus(m); } catch { /* only figures */ } }); return; }
     if (req.method !== 'POST' || req.url !== events) { res.writeHead(404).end(); return; }
     read(req, (m) => { json(200, {}); try { if (m) onEvent(m); } catch { /* not worth stopping Claude for */ } });
   });
@@ -44,14 +62,17 @@ function startHooks(dir, onEvent, onTool = null) {
       const file = path.join(dir, `claude-hooks-${id}.json`);
       const mcpFile = onTool && path.join(dir, `claude-tools-${id}.json`);
       fs.writeFileSync(file, JSON.stringify({
-        ...(onTool ? { permissions: { allow: READ_ONLY.map((t) => `mcp__cooksesh__${t}`) } } : {}),
+        ...(onTool ? { permissions: { allow: [...READ_ONLY.map((t) => `mcp__cooksesh__${t}`), ...(pictures ? [ruleFor(pictures)] : [])] } } : {}),
+        ...(onStatus ? { statusLine: { type: 'command', command: `${process.platform === 'win32' ? 'curl.exe' : 'curl'} -s --data-binary "@-" ${base}${status}` } } : {}),
         hooks: { ...Object.fromEntries(EVENTS.map((e) => [e, [{ hooks: [hook] }]])), PostToolUse: [{ matcher: EDITS, hooks: [hook] }] },
       }));
       if (mcpFile) fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { cooksesh: { type: 'http', url: base + tools, timeout: 600_000 } } }));
+      let pluginDir = null;
+      try { if (onTool) pluginDir = commandsOnly(dir); } catch { /* the room works without commands */ }
       server.unref();
-      resolve({ file, mcpFile, url: hook.url, toolsUrl: base + tools, close() { server.closeAllConnections(); server.close(); for (const f of [file, mcpFile]) if (f) fs.rm(f, { force: true }, () => {}); } });
+      resolve({ file, mcpFile, pluginDir, url: hook.url, toolsUrl: base + tools, close() { server.closeAllConnections(); server.close(); for (const f of [file, mcpFile]) if (f) fs.rm(f, { force: true }, () => {}); } });
     });
   });
 }
 
-module.exports = { startHooks };
+module.exports = { startHooks, ruleFor };
