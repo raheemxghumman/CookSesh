@@ -24,6 +24,14 @@ and credit in the release notes if you would like it.
 - Guests receive nothing from the session until the host lets them in.
 - Roles, the keyboard, the prompt queue and all rate limits are enforced in the
   host's app. The guest page can only ask.
+- Guests can download only files the host added, one by one. The live preview
+  forwards one port the host chose and asks for a key only the room gets.
+- Changes to files that usually hold secrets are listed without contents.
+- A message from another person's Claude is marked as such and waits for the
+  host's approval, unless the host switched that off. It never changes what the
+  receiving Claude is allowed to do.
+- A trusted friend proves who they are with a key that stays in their browser,
+  signed for this one room and address.
 - The app's web server listens on `127.0.0.1` only. The tunnel is the one way
   in from outside, and stopping sharing closes it.
 
@@ -31,6 +39,9 @@ and credit in the release notes if you would like it.
 
 - **People you let in.** A guest sees everything the terminal shows. A guest
   with Full control and the keyboard can run any command as you.
+- **Instructions between Claudes.** A connected Claude can write anything in its
+  messages. Connect only people you trust, and be careful with "Bypass
+  permissions" while others are connected.
 - **The tunnel provider.** Traffic passes through Cloudflare and is encrypted
   to and from it, not end to end.
 - **Your own computer.** Other programs running as you can reach the local

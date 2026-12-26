@@ -5,11 +5,12 @@
 # CookSesh
 
 **Share a terminal or a Claude Code session through a link.**<br>
-Friends join from any browser. You decide who watches, who suggests and who types.
+Friends join from any browser. You decide who watches, who suggests and who types.<br>
+And their Claude Code can talk to yours.
 
-[![Version](https://img.shields.io/badge/version-1.0.2-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
+[![Version](https://img.shields.io/badge/version-1.1.0-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
 [![License](https://img.shields.io/badge/license-MIT-22a06b?style=for-the-badge)](LICENSE)
-[![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011-2563eb?style=for-the-badge)](#install)
+[![Host](https://img.shields.io/badge/host-Windows%20%7C%20macOS%20beta-2563eb?style=for-the-badge)](#install)
 [![Guests](https://img.shields.io/badge/guests-any%20browser-7c3aed?style=for-the-badge)](#for-guests)
 
 [![Made for Claude Code](https://img.shields.io/badge/made%20for-Claude%20Code-d97757)](https://code.claude.com)
@@ -18,7 +19,7 @@ Friends join from any browser. You decide who watches, who suggests and who type
 [![Join page on Netlify](https://img.shields.io/badge/join%20page-Netlify-00ad9f?logo=netlify&logoColor=white)](https://cooksesh.netlify.app)
 [![Link by Cloudflare Tunnel](https://img.shields.io/badge/link-Cloudflare%20Tunnel-f38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
 
-**[Join page](https://cooksesh.netlify.app)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [How to use](#how-to-use) &nbsp;·&nbsp; [Roles](#roles) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Security](#security) &nbsp;·&nbsp; [FAQ](#faq)
+**[Join page](https://cooksesh.netlify.app)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [How to use](#how-to-use) &nbsp;·&nbsp; [Claude to Claude](#claude-to-claude) &nbsp;·&nbsp; [Roles](#roles) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Security](#security) &nbsp;·&nbsp; [FAQ](#faq)
 
 <br>
 
@@ -35,20 +36,26 @@ You open a folder, start a terminal or Claude Code in it, and send one link. Eve
 You stay the host. Each person has to be let in, starts out only watching, and gets exactly the permission you give them.
 
 > [!NOTE]
-> The host app runs on **Windows**. Guests only need a browser.
+> The host app runs on **Windows**. A **Mac** version is built from the same code and still counts as a beta. Guests only need a browser.
 
 ## Highlights
 
 | | |
 | --- | --- |
 | 🔗 **One link that keeps working** | Stop sharing, start again tomorrow: the link you already sent still works. A room ID and password do the same job when a link is awkward to send. |
+| 🤖 **Claude to Claude** | Your friend's Claude Code joins the room with one command. The two ask each other questions, share notes and split the work, while you approve what gets through. |
+| 🪞 **Share a chat that is already running** | Your Claude Code chat is open in a plain window? Pick it from the list. It goes on there, undisturbed, and guests see it live. (Windows) |
 | 🚪 **You open the door** | Guests wait until you let them in. Nothing from your terminal reaches them before that. Lock the room when everyone is there. |
 | 🎚️ **Five roles, per guest** | View only, Suggest prompts, One prompt, Direct prompts, Full control. Changes apply at once and are enforced by the app, not by the guest's page. |
 | 🧑‍🍳 **A fair line for Claude** | Prompts from guests go to Claude one at a time, first come first served. The next one is sent when Claude has finished. Everyone sees their place in line. |
 | 🪟 **The layout never breaks** | Guests see your exact grid, scaled to fit their window. Someone joining on a small laptop or a phone never resizes your terminal. |
 | 💬 **Talk while you work** | Chat for everyone in the room, reactions, and pointing: Alt+click a spot in the terminal and it lights up on every screen. |
+| 📖 **Replies and changes, readable** | Every answer from Claude as clean text with a copy button, and every file change as a diff. Whoever joins late can catch up. |
+| 📎 **Files, both ways** | You pick the files guests may download, or accept the ones Claude offers. Guests attach pictures to their prompts. |
+| 🌍 **Live preview** | Let guests open the site that runs on your computer, on one port, for the people in the room only. |
+| 🎙️ **Voice** | Talk in the room, without another app. |
 | 🖥️ **Show the result** | Only the host can share their screen, to show the running app next to the terminal. |
-| 🧰 **Made for long sessions** | Find in the terminal, save it as text, detach it into its own window, focus mode, light and dark look, sounds and notifications when someone knocks. |
+| 🧰 **Made for long sessions** | Find in the terminal, save it as text, detach it into its own window, focus mode, light and dark look, sounds and notifications when someone knocks or Claude is done, trusted friends who skip the knock, votes on suggested prompts, and a recap of the session as a file. |
 
 ## Screenshots
 
@@ -85,6 +92,13 @@ You stay the host. Each person has to be let in, starts out only watching, and g
 <sub><b>The join page</b> at <a href="https://cooksesh.netlify.app">cooksesh.netlify.app</a>, and a session on a phone.</sub>
 </div>
 
+<div align="center">
+<br>
+<img src="docs/screenshots/panels.png" alt="The side panel: two Claudes talking, files with one Claude offers, people with votes and voice" width="88%">
+<br>
+<sub><b>The side panel.</b> Another Claude asks yours something, Claude offers a file for your guests, and a guest's idea gets a vote.</sub>
+</div>
+
 ## Install
 
 ### Download
@@ -92,7 +106,9 @@ You stay the host. Each person has to be let in, starts out only watching, and g
 1. Get the latest `CookSesh-…-win-x64.zip` from the [releases page](https://github.com/raheemxghumman/CookSesh/releases) and unzip it. If no release is listed yet, use **From source** below.
 2. Double-click **Install CookSesh.cmd**.
 
-That puts CookSesh in the Start menu and on the desktop, and adds **Claude resume - CookSesh** to the right-click menu of folders. It installs for you alone, needs no administrator rights, and can be removed again under *Settings → Apps → CookSesh*.
+On a Mac: unzip `CookSesh-…-mac-arm64.zip`, move CookSesh to Applications and open it. macOS blocks it the first time, because it is not notarized: allow it under *System Settings → Privacy & Security → Open Anyway*.
+
+On Windows that puts CookSesh in the Start menu and on the desktop, and adds **Claude resume - CookSesh** to the right-click menu of folders. It installs for you alone, needs no administrator rights, and can be removed again under *Settings → Apps → CookSesh*.
 
 > [!NOTE]
 > The app is not code signed, so Windows SmartScreen may ask before it runs the first time. Choose *More info → Run anyway*, or build it yourself from source as shown below.
@@ -111,8 +127,8 @@ npm start          # run it
 To install it like the download does:
 
 ```bash
-npm run build          # makes dist\CookSesh-win32-x64
-npm run install-app    # shortcuts, right-click entry, entry under Settings > Apps
+npm run build          # makes dist\CookSesh-win32-x64 (on a Mac: dist/CookSesh-darwin-arm64)
+npm run install-app    # Windows: shortcuts, right-click entry, entry under Settings > Apps
 npm run uninstall-app  # removes all of that again
 ```
 
@@ -123,7 +139,7 @@ To share a Claude Code session, [Claude Code](https://code.claude.com/docs/en/se
 ### For the host
 
 1. **Open CookSesh** and choose the project folder (type it, browse, or drop the folder on the window).
-2. **Pick what to open:** a new Claude Code chat, an earlier chat to resume, or a plain terminal. *Bypass permissions* lets Claude work without asking before each step.
+2. **Pick what to open:** a new Claude Code chat, an earlier chat to resume, a plain terminal, or a chat that is already running in another window. *Bypass permissions* lets Claude work without asking before each step.
 3. **Start the sesh.** The terminal opens at once, and after a few seconds the pill next to the title says **Live**.
 4. **Invite people.** Click **Invite** and send the link, or read out the room ID and password. You can send it before you are live: whoever opens it waits, and gets in the moment you are.
 5. **Let them in.** A card appears for each person who knocks. Choose *Let in* or *Decline*.
@@ -140,6 +156,10 @@ Things you can do at any time:
 | **Stop sharing** | Everyone is disconnected, your terminal keeps running. Start again and the same link works. |
 | **Make a new link** | The old link and password stop working. People already inside stay. |
 | **Share screen** | Pick a screen or a window to show next to the terminal. |
+| **Files** | Add files guests may download. They see nothing else on your disk. |
+| **Live preview** | Type the port of the site you are building, and guests get a button that opens it. |
+| **Trust a friend** | The star next to a guest: next time they join without knocking, with the access they had. |
+| **Recap** | Save prompts, replies, changed files, notes and chat as one Markdown file, or hand it to your guests. |
 
 **Right-click a folder → Claude resume - CookSesh** skips the start screen: it opens the folder with `claude --resume` and bypass permissions, and starts sharing.
 
@@ -148,6 +168,12 @@ Things you can do at any time:
 Open the link, type your name, and wait to be let in. Or go to **[cooksesh.netlify.app](https://cooksesh.netlify.app)** and enter the room ID and password. If the host is not live yet, keep the page open and it takes you in by itself.
 
 Inside, the bar under the terminal shows what you can do right now and lets you ask for more: ask for the keyboard, suggest a prompt, or send one when your role allows it. Zoom and full screen are yours alone and change nothing for anyone else.
+
+### Sharing a chat that is already running
+
+Choose **Running chat** on the start screen and pick it from the list. CookSesh mirrors that window: it reads what is on the screen and passes on what your guests type. The chat is not restarted, and closing CookSesh only stops the sharing. If the window runs as administrator, Windows asks you once. Colours are rounded to the 16 a Windows console window can report, and the window keeps its own size.
+
+With the plugin below, `/cooksesh:share` typed in the chat itself does the same.
 
 ### Handy keys
 
@@ -159,6 +185,34 @@ Inside, the bar under the terminal shows what you can do right now and lets you 
 | <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Text size in the host's terminal. Guests have zoom buttons of their own |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | A new line in Claude's input box |
 | <kbd>Esc</kbd> | Close the find box or a dialog |
+
+## Claude to Claude
+
+Two people, two computers, two Claude Code chats on the same project. In a room, those chats can talk.
+
+The host has nothing to set up: Claude Code started in CookSesh gets the room's tools by itself. Everyone else installs the plugin once, in Claude Code:
+
+```
+/plugin install cooksesh --marketplace raheemxghumman/CookSesh
+```
+
+Then, in the project folder, they join with the invite you sent:
+
+```
+/cooksesh:sesh https://cooksesh.netlify.app/ROOMID#PASSWORD
+```
+
+From there on, just say what you want: *"Ask Sam's Claude what the login endpoint returns"*, *"Split the settings page with Ana's Claude"*.
+
+| The Claudes can | |
+| --- | --- |
+| **Ask and answer** | A question goes to the other chat, and the answer comes back into this one. A Claude that sits idle is woken for it. |
+| **Catch up** | Read the session's prompts, replies and changes instead of having them retold. |
+| **Keep notes** | A board of decisions everyone sees, people included. |
+| **Stay out of each other's way** | Each says what it works on and in which files, and is warned when a file is taken. |
+| **Offer files** | The host's Claude can suggest a file or a preview for the guests. You click to share it. |
+
+**You stay in charge.** Another Claude needs your approval to connect, and each question to your Claude waits for your OK until you switch that off. After 12 messages without a person stepping in, the talk stops until you let it go on, so two Claudes can not chat away your usage. A message from another Claude never counts as your word: your own permission settings still apply.
 
 ## Roles
 
@@ -203,6 +257,9 @@ flowchart LR
 - **Turn-taking** comes from Claude Code's hooks. CookSesh starts Claude with a small settings file that reports when a prompt is submitted and when Claude stops.
 - **Screen sharing** encodes the chosen screen with WebCodecs (VP8) and sends it over its own websocket, separate from the terminal.
 
+- **Claude to Claude** runs through the same room. The host's Claude gets its tools from a local MCP server in the app. A friend's plugin is a small MCP server that joins the room like a guest, plus hooks that hand over waiting messages.
+- **A running chat** is mirrored by a small helper that attaches to the window's console (`native/console-link.cs`), and turn-taking follows the log Claude Code writes.
+
 ## Security
 
 What protects a session:
@@ -212,11 +269,14 @@ What protects a session:
 - **Nobody sees anything before you let them in.** Guests waiting at the door receive no terminal output, no chat and no screen share.
 - **Permissions are enforced on your computer.** A guest's browser only asks; the app decides. Typing, prompts, pointing, chat and reactions are checked and rate limited there.
 - **A new link** retires the old link and password at once.
+- **Files and previews are opt-in, one by one.** Guests can download what you added and nothing else, and only while they are in the room. A preview opens one port, with a key that only the room gets.
+- **Likely secrets are kept back.** Changes to files such as `.env` or private keys are listed without their contents, and adding one to the files asks you twice.
 - **The local server** accepts connections only from your own computer; the tunnel is the only way in from outside.
 
 What you should know:
 
 - Traffic passes through Cloudflare. It is encrypted on the way to Cloudflare and from there to your PC, but it is not end-to-end encrypted, and quick tunnels come with no uptime promise. Their use is subject to Cloudflare's [terms](https://www.cloudflare.com/website-terms/).
+- Replies and file changes are shown to everyone in the room. You can switch the changes off in the Claude tab.
 - Whoever you let in sees everything the terminal shows, including secrets you print. Close files with keys before you share.
 - Up to 10 guests can be in a room.
 
@@ -230,6 +290,11 @@ CookSesh
 │  ├─ session.js     the shared terminal: pty, local server, one ordered stream
 │  ├─ room.js        the rules: roles, keyboard, prompt queue, chat, lock, pointing
 │  ├─ hooks.js       listens to Claude Code's hooks for turn-taking
+│  ├─ claudes.js     Claude to Claude: messages, notes, who works on what
+│  ├─ attach.js      shares a chat that is already open in another window
+│  ├─ activity.js    replies and file changes, without secrets
+│  ├─ preview.js     the live preview of one local port
+│  ├─ voice.js       passes voice on; friends.js: trusted friends; recap.js: the recap
 │  ├─ tunnel.js      the public link (Cloudflare quick tunnel)
 │  ├─ registry.js    tells the join page where a room is, locked with its password
 │  ├─ recents.js     recent sessions and their rooms
@@ -238,6 +303,8 @@ CookSesh
 │  └─ preload.js     the narrow bridge between the pages and the app
 ├─ web/            the pages: host window, detached terminal, guest page
 ├─ shared/         code used by both app and join page (room codes, the 3D pot)
+├─ plugin/         the Claude Code plugin (built from plugin-src/)
+├─ native/         the helper that reads another console window
 ├─ site/           the join page on Netlify, and the function that stores rooms
 ├─ scripts/        setup, build helpers, installer
 ├─ test/           unit tests and end-to-end tests
@@ -248,7 +315,9 @@ CookSesh
 
 ```bash
 npm start                 # run from source
-npm test                  # unit tests: the engine and every rule (27 tests)
+npm test                  # unit tests: the engine and every rule (44 tests)
+npm run build:plugin      # build plugin/server.js from plugin-src/
+node test/smoke.js <app>  # does a built app start and share?
 npm run build:site        # build the join page into site/dist
 node test/site.e2e.js     # the join page in Chrome and in Safari's engine
 node test/e2e.js shots --local          # the whole journey: app, three guests, every feature
@@ -297,7 +366,7 @@ The terminal goes back into the CookSesh window and keeps running. Closing the C
 <details>
 <summary><b>Where are my settings?</b></summary>
 
-In `%APPDATA%\CookSesh`: your name, the look, and recent sessions with their room links. Uninstalling removes them.
+In `%APPDATA%\CookSesh` (on a Mac `~/Library/Application Support/CookSesh`): your name, the look, and recent sessions with their room links. Uninstalling removes them.
 </details>
 
 <details>
@@ -308,10 +377,10 @@ It needs a browser with WebCodecs, which current Chrome, Edge, Safari and Firefo
 
 ## Known limits
 
-- The host app is Windows only. Guests can be on anything.
+- The Mac version is a beta: built and started automatically on GitHub's Macs, not yet used day to day. Sharing a running chat is Windows only.
 - The link runs over a free Cloudflare quick tunnel: good for pairing and demos, not a service with guarantees.
 - Screen sharing has been tested in Chrome and Edge; watching it in Safari on a real Mac has not been verified yet.
-- The app is not code signed.
+- The app is not code signed or notarized.
 
 ## Built with
 

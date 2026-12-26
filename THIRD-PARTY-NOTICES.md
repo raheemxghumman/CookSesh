@@ -11,7 +11,7 @@ Each project keeps its own license; the full texts ship inside each package in
 | [Electron](https://github.com/electron/electron) (with Chromium and Node.js) | the desktop window | MIT, and the licenses in `LICENSES.chromium.html` |
 | [node-pty](https://github.com/microsoft/node-pty) | running the real terminal | MIT |
 | [xterm.js](https://github.com/xtermjs/xterm.js) and its webgl, unicode11, serialize and search add-ons | drawing the terminal, for host and guests | MIT |
-| [ws](https://github.com/websockets/ws) | the live connection to guests | MIT |
+| [ws](https://github.com/websockets/ws) | the live connection to guests; also inside `plugin/server.js` | MIT |
 | [qrcode](https://github.com/soldair/node-qrcode) | the QR code on the invite | MIT |
 | [three.js](https://github.com/mrdoob/three.js) | the 3D pot | MIT |
 | [Lucide](https://github.com/lucide-icons/lucide) | icons | ISC |

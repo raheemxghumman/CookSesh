@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0
+
+**Claude to Claude**
+- A friend's Claude Code can join your room with the new plugin, ask your Claude, answer it, share notes and say what it works on
+- The host approves who connects and what reaches their Claude; long talks stop until a person lets them go on
+- Claude Code started in CookSesh gets the room's tools by itself, and can offer files and previews for you to share
+
+**Sharing**
+- Share a Claude Code chat that is already running in another window, without disturbing it (Windows)
+- Files the host picks can be downloaded by guests
+- Live preview of a site that runs on the host's computer
+- Voice chat
+- Trusted friends join without knocking
+- A first Mac version
+
+**Claude**
+- Replies as clean text with a copy button, also for whoever joins late
+- File changes as diffs, with likely secrets left out
+- A sound and a notification when Claude is done
+- Pictures in prompts, votes on suggested prompts, and a recap of the session as a file
+
 ## 1.0.2
 
 - The host sees what each guest asked Claude: the prompt it is working on, and every prompt waiting in line, each with its own remove button
