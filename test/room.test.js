@@ -148,6 +148,8 @@ test('one prompt is one prompt', async (t) => {
   assert.equal((await b.prompt('another')).ok, false);
   await until(() => b.room.queue[0]?.mine && a.room.queue[0]?.name === 'Bo', 'everyone sees who is next');
   assert.equal(a.room.queue[0].text, undefined, 'but not what they wrote');
+  assert.equal(a.room.claude.text, undefined);
+  assert.deepEqual([s.state().claude.text, s.state().queue.map((q) => q.text)], ['from ann', ['from bo']], 'the host sees what everyone asked, now and next');
   assert.equal(b.room.you.role, 'once');
   await until(() => sent.length === 2, 'sent');
   await until(() => b.room.you.role === 'view', 'spent once Claude has it');

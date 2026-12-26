@@ -235,6 +235,15 @@ div.alert > span { flex: 1; }
 .person .row button, .ask-card .row button { flex: 1; }
 .ask-card { display: grid; gap: 9px; padding: 13px; border-radius: 12px; background: var(--soft); border: 1px solid var(--softline); animation: arrive .3s cubic-bezier(.2, .9, .3, 1.2); }
 .ask-card blockquote { background: var(--card); border-radius: 8px; padding: 9px 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; }
+#prompts { display: grid; gap: 8px; }
+#prompts:empty { display: none; }
+#prompts h3 { margin: 0; }
+.prompt-card { display: grid; gap: 8px; padding: 11px; border-radius: 12px; border: 1px solid var(--line); animation: arrive .3s cubic-bezier(.2, .9, .3, 1.2); }
+.prompt-card.now { background: var(--soft); border-color: var(--softline); }
+.prompt-card .avatar { width: 28px; height: 28px; font-size: 12px; }
+.prompt-card .remove { color: var(--sub); padding: 6px; }
+.prompt-card blockquote { background: var(--hover); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 130px; overflow: auto; }
+.prompt-card.now blockquote { background: var(--card); }
 @keyframes arrive { from { opacity: 0; transform: translateY(-8px); } }
 .nobody { text-align: center; padding: 26px 10px; display: grid; justify-items: center; gap: 4px; }
 .nobody img { margin-bottom: 6px; animation: simmer 2.4s ease-in-out infinite; }

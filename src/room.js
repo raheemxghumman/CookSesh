@@ -27,7 +27,7 @@ class Room extends Session {
     this.isClaude = this.mode !== 'terminal';
     this.claudeOn = this.isClaude;
     this.busy = false; // Claude is working on a prompt
-    this.running = null; // { name, guestId } whose prompt that is
+    this.running = null; // { name, guestId, text } whose prompt that is; text only for a guest's
     this.queue = []; // { id, cid, guestId, name, text, approved }
     this.injecting = null;
     this.blocked = false;
@@ -336,14 +336,14 @@ class Room extends Session {
       this.claudeOn = true;
       this.busy = true;
       if (item) {
-        this.running = { name: item.name, guestId: item.guestId };
+        this.running = { name: item.name, guestId: item.guestId, text: item.text };
         this.queue = this.queue.filter((q) => q !== item);
         const g = this.guests.get(item.guestId);
         // One prompt means one: it is spent only once Claude has it.
         if (g?.role === 'once' && !item.approved) { g.role = 'view'; this._note(g, 'Prompt sent. You are back to watching.'); }
       } else {
         const g = this.guests.get(this.keyboard);
-        this.running = { name: g ? g.name : 'Host', guestId: g?.id || null };
+        this.running = { name: g ? g.name : 'Host', guestId: g?.id || null, text: g ? String(e.prompt || '').slice(0, 8000) : '' };
       }
       this.emit('prompt', { sessionId: e.session_id, text: e.prompt });
       this._changed();
@@ -500,8 +500,9 @@ class Room extends Session {
   }
 
   state() {
+    const common = this._common();
     return {
-      ...super.state(), ...this._common(), defaultRole: this.defaultRole, keyboard: this.keyboard, locked: this.locked,
+      ...super.state(), ...common, claude: { ...common.claude, text: this.running?.text || '' }, defaultRole: this.defaultRole, keyboard: this.keyboard, locked: this.locked,
       guests: [...this.guests.values()].map((g) => ({ id: g.id, name: g.name, role: g.role || this.defaultRole, asks: g.asks || null, connected: !!g.ws, status: this._status(g) })),
       queue: this.queue.map(({ id, name, text }) => ({ id, name, text, sending: this.injecting?.id === id })),
       suggestions: this.suggestions.map(({ id, name, text }) => ({ id, name, text })),

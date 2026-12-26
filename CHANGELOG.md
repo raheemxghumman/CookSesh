@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The host sees what each guest asked Claude: the prompt it is working on, and every prompt waiting in line, each with its own remove button
+
 ## 1.0.1
 
 - Going live works on networks that can reach only some of the link service's addresses. It used to stay on "Going live" there.

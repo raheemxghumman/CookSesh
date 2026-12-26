@@ -262,6 +262,20 @@ function suggestionCard(s) {
       button(state.claude.on ? 'Send to Claude' : 'Type it in', 'check', () => app.room('resolveSuggestion', s.id, true), 'primary'),
       button('Skip', null, () => app.room('resolveSuggestion', s.id, false), 'line')));
 }
+// What guests asked Claude: the one it is on now, then everyone waiting, in order.
+function promptCard(name, status, text, onRemove) {
+  return el('div', { className: `prompt-card${onRemove ? '' : ' now'}` },
+    el('div', { className: 'who' }, avatar(name), el('span', {}, el('b', { textContent: name }), el('small', { textContent: status })),
+      onRemove ? el('button', { type: 'button', className: 'remove', title: `Remove ${name}'s prompt`, ariaLabel: `Remove ${name}'s prompt`, onclick: onRemove }, icon('x')) : null),
+    el('blockquote', { textContent: text, tabIndex: 0 }));
+}
+function promptCards({ claude, queue }) {
+  const cards = [
+    ...(claude.busy && claude.text ? [promptCard(claude.by, 'Claude is on it now', claude.text)] : []),
+    ...queue.map((q, i) => promptCard(q.name, q.sending ? 'Going to Claude now' : `#${i + 1} in line`, q.text, q.sending ? null : () => app.room('dropPrompt', q.id))),
+  ];
+  return cards.length ? [el('h3', { className: 'label', textContent: 'Prompts from guests' }), ...cards] : [];
+}
 function personRow(g) {
   const actions = [];
   if (g.asks === 'prompt') {
@@ -331,6 +345,7 @@ app.onState((s) => {
 
   const roles = s.claude.room;
   redraw('waiting', [s.requests, s.suggestions, s.claude.on, s.defaultRole], () => [...s.requests.map(requestCard), ...s.suggestions.map(suggestionCard)]);
+  redraw('prompts', [s.queue, s.claude.busy, s.claude.by, s.claude.text], () => promptCards(s));
   redraw('people', [s.guests, s.keyboard, roles], () => s.guests.map(personRow));
   $('nobody').hidden = s.guests.length + s.requests.length > 0;
   $('nobody-text').textContent = s.locked ? 'The room is locked. Unlock it to let people in.'
@@ -352,7 +367,10 @@ app.onState((s) => {
   $('turns').hidden = !s.guests.length && !s.queue.length;
   $('turn-main').textContent = main;
   const holder = s.guests.find((g) => g.id === s.keyboard);
-  $('turn-sub').textContent = sub || (holder ? `${holder.name} has the keyboard. You can always type.` : '');
+  const next = !s.paused && s.queue[0] && !s.queue[0].sending ? s.queue[0] : null;
+  const nextText = next && `Up next${s.queue.length > 1 ? ` (1 of ${s.queue.length})` : ''}, ${next.name}: ${next.text.replace(/\s+/g, ' ')}`;
+  $('turn-sub').title = next ? next.text : '';
+  $('turn-sub').textContent = nextText || sub || (holder ? `${holder.name} has the keyboard. You can always type.` : '');
   redraw('turn-buttons', [s.paused, s.queue.map((q) => [q.id, q.name, q.sending]), s.claude.busy], () => [
     ...(s.queue.length && !s.queue[0].sending ? [button(`Drop ${s.queue[0].name}'s prompt`, 'x', () => app.room('dropPrompt', s.queue[0].id))] : []),
     ...(s.queue.length && s.claude.busy ? [button('Send next now', 'arrow-right', () => app.room('nextTurn'))] : []),

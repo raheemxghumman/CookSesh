@@ -1,7 +1,7 @@
 {
   "name": "cooksesh",
   "productName": "CookSesh",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Share a terminal or a Claude Code session through a link. Friends join from any browser, you decide who may type.",
   "keywords": [
     "terminal",
