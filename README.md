@@ -10,7 +10,7 @@ And their Claude Code can talk to yours.
 
 [![Version](https://img.shields.io/badge/version-1.2.0-f04e12?style=for-the-badge)](https://github.com/raheemxghumman/CookSesh/releases)
 [![License](https://img.shields.io/badge/license-MIT-22a06b?style=for-the-badge)](LICENSE)
-[![Host](https://img.shields.io/badge/host-Windows%20%7C%20macOS%20beta-2563eb?style=for-the-badge)](#install)
+[![Host](https://img.shields.io/badge/host-Windows%20%7C%20macOS%20beta-2563eb?style=for-the-badge)](#install-the-app)
 [![Guests](https://img.shields.io/badge/guests-any%20browser-7c3aed?style=for-the-badge)](#for-guests)
 [![CI](https://img.shields.io/github/actions/workflow/status/raheemxghumman/CookSesh/build.yml?style=for-the-badge&label=tests)](https://github.com/raheemxghumman/CookSesh/actions)
 
