@@ -1,0 +1,28 @@
+# Changelog
+
+## 1.0.0
+
+First public release.
+
+**Sharing**
+- Share a terminal or a Claude Code session through one link, or a room ID and password
+- The link stays the same when you stop and start again; a new one can be made at any time
+- Guests see the host's exact grid, scaled to their window; joining never resizes the host's terminal
+
+**Rules**
+- The host lets each guest in; nothing is sent before that
+- Five roles per guest: View only, Suggest prompts, One prompt, Direct prompts, Full control
+- One keyboard holder at a time, returned on disconnect, after 90 idle seconds or when taken back
+- Prompts for Claude wait in a first-come line, sent one at a time when Claude has finished
+- Pause guests, lock the room, remove a guest, up to 10 guests
+
+**Together**
+- Chat, reactions, and pointing at a spot in the terminal
+- Host-only screen sharing
+
+**Comfort**
+- Start screen with recent sessions, drag and drop, and a 3D pot
+- Light and dark look, find in the terminal, save as text, focus mode
+- Detach the terminal into its own window, with pin on top
+- Sounds and notifications when someone knocks
+- "Claude resume - CookSesh" in the right-click menu of folders
