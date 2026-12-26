@@ -1,0 +1,12 @@
+{
+  "name": "cooksesh",
+  "version": "1.1.0",
+  "description": "Let Claude Code sessions on different computers talk to each other, share notes and stay out of each other's files.",
+  "homepage": "https://cooksesh.netlify.app",
+  "repository": "https://github.com/raheemxghumman/CookSesh",
+  "license": "MIT",
+  "keywords": ["collaboration", "pair-programming", "multi-agent", "claude-to-claude"],
+  "mcpServers": {
+    "cooksesh": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"], "timeout": 600000 }
+  }
+}

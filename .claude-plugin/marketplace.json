@@ -1,0 +1,12 @@
+{
+  "name": "cooksesh",
+  "owner": { "name": "CookSesh" },
+  "description": "Let Claude Code sessions on different computers work together.",
+  "plugins": [
+    {
+      "name": "cooksesh",
+      "source": "./plugin",
+      "description": "Let Claude Code sessions on different computers talk to each other, share notes and stay out of each other's files."
+    }
+  ]
+}

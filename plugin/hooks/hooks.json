@@ -1,0 +1,19 @@
+{
+  "description": "Hands over messages from other Claudes, also while this one is idle. Does nothing unless you joined a CookSesh room.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hook.js", "stop"], "timeout": 10 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hook.js", "wake"], "timeout": 86400, "asyncRewake": true }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hook.js", "changed"], "timeout": 10, "async": true }]
+      }
+    ]
+  }
+}
