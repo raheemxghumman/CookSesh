@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>CookSesh</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="vendor/inter.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="detached">
+<header class="winbar">
+  <img src="icon.svg" alt=""><b id="win-title">Terminal</b>
+  <div class="grow"></div>
+  <button id="pin" type="button" data-icon="pin" title="Keep this window above the others" aria-label="Keep this window above the others" aria-pressed="false"></button>
+  <button id="dock" type="button" data-icon="app-window" title="Put the terminal back in the CookSesh window"><span>Back to the app</span></button>
+</header>
+<div class="term-wrap"><div id="term-box" class="term-box" aria-label="Terminal"></div></div>
+<div id="asks" aria-live="polite"></div>
+<div id="toast" role="status"></div>
+<script src="vendor/icons.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-webgl.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-search.js"></script>
+<script src="common.js"></script>
+<script src="termview.js"></script>
+<script src="host-term.js"></script>
+<script src="detached.js"></script>
+</body>
+</html>
