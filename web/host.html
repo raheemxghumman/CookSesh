@@ -60,6 +60,7 @@
   <div class="layout">
     <section class="console" id="console">
       <div class="bar"><span class="ico" data-icon="square-terminal"></span><b id="kind"></b><span class="light"></span><div class="grow"></div>
+        <button id="usage-chip" type="button" data-icon="gauge" title="Claude plan, limits and cost" hidden><span></span></button>
         <button id="copy-reply" type="button" data-icon="copy" title="Copy Claude's last reply"><span>Copy reply</span></button>
         <span class="divider copy-gap"></span>
         <button id="find" type="button" data-icon="search" title="Find in the terminal (Ctrl+Shift+F)" aria-label="Find in the terminal"></button>
@@ -94,10 +95,10 @@
       </div>
       <div class="pane chat" data-pane="chat"><div id="chat-list" class="chat-list" role="log"></div><form id="chat-form" class="chat-form"><textarea rows="1" maxlength="600" placeholder="Message everyone" aria-label="Message everyone"></textarea><button class="primary" type="submit" data-icon="send" title="Send" aria-label="Send"></button></form></div>
       <div class="pane" data-pane="work">
-        <div class="views seg" role="group"><button type="button" data-view-of="work" value="replies" data-icon="sparkles"><span>Replies</span></button><button type="button" data-view-of="work" value="changes" data-icon="file-diff"><span>Changes</span></button></div>
+        <div class="views seg" role="group"><button type="button" data-view-of="work" value="replies" data-icon="sparkles"><span>Replies</span></button><button type="button" data-view-of="work" value="changes" data-icon="file-diff"><span>Changes</span></button><button type="button" data-view-of="work" value="usage" data-icon="gauge"><span>Usage</span></button></div>
         <div id="work" class="stack"></div>
         <div class="grow"></div>
-        <div class="access"><label class="switch"><span>Guests can read file changes</span><input id="share-changes" type="checkbox" role="switch"></label>
+        <div class="access"><label class="switch" data-for-view="changes"><span>Guests can read file changes</span><input id="share-changes" type="checkbox" role="switch"></label><label class="switch" data-for-view="usage"><span>Guests can see this</span><input id="share-usage" type="checkbox" role="switch"></label>
           <div class="row"><button id="recap" type="button" class="line" data-icon="clipboard-list"><span>Save a recap</span></button><button id="recap-share" type="button" class="line" data-icon="gift"><span>Give guests a recap</span></button></div></div>
       </div>
       <div class="pane" data-pane="files">

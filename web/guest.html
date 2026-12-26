@@ -28,6 +28,7 @@
   <div class="stage" id="stage" data-view="terminal">
     <section class="console">
       <div class="bar"><span class="ico" data-icon="square-terminal"></span><b>Terminal</b><span class="light"></span><div class="grow"></div>
+        <button id="usage-chip" type="button" data-icon="gauge" title="Claude plan, limits and cost" hidden><span></span></button>
         <button id="copy-reply" type="button" data-icon="copy" title="Copy Claude's last reply" hidden><span>Copy reply</span></button>
         <span class="divider copy-gap"></span>
         <button id="find" type="button" data-icon="search" title="Find in the terminal" aria-label="Find in the terminal"></button>
@@ -49,7 +50,7 @@
     <div class="pane chat" data-pane="chat"><div id="chat-list" class="chat-list" role="log"></div><form id="chat-form" class="chat-form"><textarea rows="1" maxlength="600" placeholder="Message everyone" aria-label="Message everyone"></textarea><button class="primary" type="submit" data-icon="send" title="Send" aria-label="Send"></button></form></div>
     <div class="pane" data-pane="people"><div id="ideas"></div><div id="people"></div><div class="grow"></div><button id="leave" class="line leave" type="button" data-icon="door-open"><span>Leave the sesh</span></button></div>
       <div class="pane" data-pane="work">
-        <div class="views seg" role="group"><button type="button" data-view-of="work" value="replies" data-icon="sparkles"><span>Replies</span></button><button type="button" data-view-of="work" value="changes" data-icon="file-diff"><span>Changes</span></button></div>
+        <div class="views seg" role="group"><button type="button" data-view-of="work" value="replies" data-icon="sparkles"><span>Replies</span></button><button type="button" data-view-of="work" value="changes" data-icon="file-diff"><span>Changes</span></button><button type="button" data-view-of="work" value="usage" data-icon="gauge"><span>Usage</span></button></div>
         <div id="work" class="stack"></div>
       </div>
       <div class="pane" data-pane="files"><div id="files" class="stack"></div></div>

@@ -31,7 +31,7 @@ fs.copyFileSync(nm('@fontsource/bagel-fat-one/files', bagel), path.join(vendor, 
 fs.writeFileSync(path.join(vendor, 'inter.css'), `${inter.map((f) => `@font-face${f.replace(/\/\*[\s\S]*?\*\//g, '')}`).join('').replace(/url\(\.\/files\//g, 'url(files/')}
 @font-face{font-family:Bagel;font-display:block;src:url(files/${bagel}) format('woff2')}\n`);
 
-const ICONS = ['users', 'user-plus', 'message-circle', 'monitor-up', 'monitor-x', 'monitor', 'square-terminal', 'minus', 'plus', 'maximize', 'minimize',
+const ICONS = ['users', 'gauge', 'user-plus', 'message-circle', 'monitor-up', 'monitor-x', 'monitor', 'square-terminal', 'minus', 'plus', 'maximize', 'minimize',
   'settings', 'copy', 'check', 'x', 'eye', 'lightbulb', 'ticket', 'messages-square', 'keyboard', 'crown', 'folder', 'folder-open', 'history', 'play',
   'pause', 'refresh-cw', 'link', 'send', 'radio', 'lock-keyhole', 'columns-2', 'sparkles', 'square', 'triangle-alert', 'log-out', 'hand', 'app-window',
   'arrow-right', 'sun', 'moon', 'external-link', 'search', 'download', 'mouse-pointer-click', 'smile', 'lock', 'chevron-up', 'chevron-down', 'gift',

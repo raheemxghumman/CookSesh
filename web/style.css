@@ -494,3 +494,21 @@ dialog > .row > button.line { flex: 1; }
 
 @media (max-width: 1020px) { .hero h1 { font-size: 42px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Plan, limits and cost */
+.plan, .limit, .spent { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+.plan { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.plan small { flex-basis: 100%; color: var(--sub); }
+.plan strong { font-size: 22px; }
+.plan span { color: var(--sub); }
+.limit { display: grid; gap: 7px; }
+.limit > span, .spent { display: flex; justify-content: space-between; align-items: baseline; }
+.limit small, .spent small { color: var(--sub); font-size: 12.5px; }
+.meter { height: 8px; border-radius: 8px; background: var(--fill); overflow: hidden; }
+.meter i { display: block; height: 100%; min-width: 4px; border-radius: 8px; background: var(--action); }
+.limit.tight strong { color: var(--bad); }
+.limit.tight .meter i { background: var(--bad); }
+.spent { flex-wrap: wrap; gap: 3px 10px; }
+.spent > span { display: grid; }
+.spent > strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.spent .tokens { flex-basis: 100%; }

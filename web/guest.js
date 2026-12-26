@@ -216,6 +216,7 @@ async function download(f) {
 const panels = new Panels({ host: false, openLink, copy: copyText, download, badge: () => { $('files-new').hidden = !$('side').hidden && $('side').dataset.current === 'files'; } });
 copyables(copyText);
 $('copy-reply').addEventListener('click', () => panels.copyLast());
+$('usage-chip').addEventListener('click', () => { showSide(true); pickTab('work'); panels.show('usage'); });
 
 // A sound when a long task is done, and a notification if this page is in the background.
 let bell = store.get(localStorage, 'bell') !== 'off';
@@ -276,7 +277,7 @@ function showRoom(m) {
     el('button', { type: 'button', className: `line vote${s.voted ? ' on' : ''}`, disabled: s.mine, ariaPressed: s.voted, ariaLabel: `Vote for ${s.name}'s idea`, title: s.mine ? 'Others can vote for your idea' : 'Vote for this idea', onclick: () => send({ t: 'vote', id: s.id }) }, icon('thumbs-up'), el('span', { textContent: s.votes }))))] : []));
   if (m.suggestions.filter((s) => !s.mine).length > knownIdeas && $('side').dataset.current !== 'people') toast('There is a new idea for Claude. Vote on it under People.', { label: 'Look', run: () => { showSide(true); pickTab('people'); } });
   knownIdeas = m.suggestions.filter((s) => !s.mine).length;
-  $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:sesh ${invite || 'the invite link'}`;
+  $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:join ${invite || 'the invite link'}`;
   const inVoice = new Map(m.voice.map((v) => [v.id === 'host' ? 'host' : v.name, v]));
   $('people').replaceChildren(...m.people.map((p) => el('div', { className: 'person' }, el('div', { className: 'who' }, avatar(p.name, p.host),
     el('span', {}, el('b', { textContent: p.name === me.name && !p.host ? `${p.name} (you)` : p.name }), el('small', { textContent: p.status || (p.host ? 'Host' : ROLE_INFO[p.role].name) })),

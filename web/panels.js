@@ -6,6 +6,9 @@
 
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const span_ = (ms) => { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 360) / 10} h`; };
+const tokens_ = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${Math.round(n / 1000)}K` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M`);
+const money_ = (t) => `$${t.cost.toFixed(2)}${t.more ? '+' : ''}`;
+const when_ = (t) => (t - Date.now() < 20 * 3600_000 ? clock(t) : new Date(t).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }));
 const size_ = (n) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
 // Claude writes Markdown. This shows the common parts of it, built piece by
@@ -59,8 +62,9 @@ class Panels {
   // actions: { host, openLink, copy(text), download(file), ... } plus the host's own
   constructor(actions) {
     Object.assign(this, { actions, turns: new Map(), changes: new Map(), talk: new Map(), open: new Set(), state: null, view: 'replies', seenFiles: null, drawn: new Map() });
-    document.querySelectorAll('[data-view-of=work]').forEach((b) => b.addEventListener('click', () => { this.view = b.value; this.work(); }));
+    document.querySelectorAll('[data-view-of=work]').forEach((b) => b.addEventListener('click', () => this.show(b.value)));
   }
+  show(view) { this.view = view; this.work(); }
   clear() { for (const m of [this.turns, this.changes, this.talk, this.open, this.drawn]) m.clear(); this.state = null; this.seenFiles = null; }
 
   // ---------- news from the room ----------
@@ -105,6 +109,9 @@ class Panels {
 
   work() {
     document.querySelectorAll('[data-view-of=work]').forEach((b) => { b.classList.toggle('on', b.value === this.view); b.setAttribute('aria-pressed', b.value === this.view); });
+    document.querySelectorAll('[data-for-view]').forEach((n) => { n.hidden = n.dataset.forView !== this.view; });
+    this._chip();
+    if (this.view === 'usage') { this._draw('work', ['usage', this.state?.usage, this.state?.shareUsage], () => this._usage(this.state?.usage)); return; }
     const list = this.view === 'replies' ? [...this.turns.values()].reverse() : [...this.changes.values()].reverse();
     this._draw('work', [this.view, list, [...this.open], this.state?.shareChanges], () => (this.view === 'replies' ? this._replies(list) : this._changes(list)));
   }
@@ -135,6 +142,34 @@ class Panels {
           : el('div', { className: 'diff', tabIndex: 0 }, ...c.hunks.flatMap((h) => [h.at ? el('div', { className: 'at', textContent: `Line ${h.at}` }) : null, ...h.lines.map((l) => el('div', { className: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '', textContent: l || ' ' }))]).filter(Boolean),
             c.more ? el('div', { className: 'at', textContent: `${c.more} more lines` }) : '')) : null);
     });
+  }
+
+  // ---------- plan, limits and cost ----------
+
+  _chip() {
+    const chip = $('usage-chip');
+    const u = this.state?.usage;
+    const tight = u && [...u.limits].sort((a, b) => b.used - a.used)[0];
+    const text = u ? [tight ? `${100 - tight.used}% left` : '', u.chat ? money_(u.chat) : ''].filter(Boolean).join(' \u00b7 ') : '';
+    chip.hidden = !text;
+    chip.querySelector('span:last-child').textContent = text;
+  }
+  _usage(u) {
+    const { host } = this.actions;
+    if (!host && this.state && !this.state.shareUsage) return [this._empty('lock', 'Usage is private', "The host isn't sharing their plan, limits and cost.")];
+    if (!u) return [this._empty('gauge', 'No figures yet', 'The plan, what is left of its limits and the cost show up here once Claude Code runs.')];
+    const covered = u.plan && !u.plan.api;
+    const row = (name, t, extra) => (t ? el('div', { className: 'spent' }, el('span', {}, el('b', { textContent: name }), el('small', { textContent: extra })), el('strong', { textContent: money_(t) }),
+      el('small', { className: 'tokens', textContent: `${tokens_(t.input + t.output + t.cached)} tokens: ${tokens_(t.input)} in, ${tokens_(t.cached)} cached, ${tokens_(t.output)} out` })) : null);
+    return [
+      u.plan ? el('div', { className: 'plan' }, el('small', { textContent: host ? 'Your Claude plan' : "The host's Claude plan" }), el('strong', { textContent: u.plan.name }), u.plan.price ? el('span', { textContent: `$${u.plan.price} a month` }) : null) : null,
+      ...u.limits.map((l) => el('div', { className: `limit${l.used >= 80 ? ' tight' : ''}` }, el('span', {}, el('b', { textContent: l.name === 'Week' ? 'This week' : 'These 5 hours' }), el('strong', { textContent: `${100 - l.used}% left` })),
+        el('div', { className: 'meter', role: 'meter', ariaLabel: `${l.name}, used`, ariaValueMin: 0, ariaValueMax: 100, ariaValueNow: l.used }, el('i', { style: `width:${l.used}%` })),
+        el('small', { textContent: `${l.used}% used${l.resets ? `, resets ${when_(l.resets)}` : ''}${Date.now() - l.at > 15 * 60_000 ? `. As of ${clock(l.at)}` : ''}` }))),
+      u.limits.length || !covered ? null : el('p', { className: 'faint', textContent: 'Claude Code has not reported the limits yet. They come with an answer.' }),
+      row('This chat', u.chat, 'with its subagents'), row('This project', u.project, u.project?.since ? `since ${new Date(u.project.since).toLocaleDateString([], { month: 'long', day: 'numeric' })}` : 'all chats'),
+      u.chat ? el('p', { className: 'faint', textContent: covered ? 'An estimate at API prices. The plan covers it, so it is not a bill.' : 'An estimate at API prices.' }) : null,
+    ];
   }
 
   // ---------- files and live preview ----------

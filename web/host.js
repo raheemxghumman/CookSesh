@@ -415,7 +415,8 @@ app.onState((s) => {
   redraw('preview', [s.preview, s.live], () => previewBox(s.preview, s.live));
   if (JSON.stringify(s.files) !== JSON.stringify(before?.files)) showMade();
   $('share-changes').checked = s.shareChanges;
-  if (s.invite) { $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:sesh ${s.invite.id} ${s.invite.pass}`; }
+  $('share-usage').checked = s.shareUsage;
+  if (s.invite) { $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:join ${s.invite.id} ${s.invite.pass}`; }
   redraw('waiting', [s.requests, s.suggestions, s.claude.on, s.defaultRole], () => [...s.requests.map(requestCard), ...s.suggestions.map(suggestionCard)]);
   redraw('prompts', [s.queue, s.claude.busy, s.claude.by, s.claude.text], () => promptCards(s));
   redraw('people', [s.guests, s.keyboard, roles], () => s.guests.map(personRow));
@@ -476,6 +477,8 @@ app.onFeed((m) => { panels.feed(m); if (m.changes && $('side').dataset.current =
 app.onDone((m) => { if (prefs.sounds) chime('done'); if (!document.hasFocus() || m.by !== prefs.name) toast(`Claude is done with ${m.by}'s prompt.`, { label: 'Copy the reply', run: () => panels.copyLast() }); });
 $('copy-reply').addEventListener('click', () => { panels.copyLast(); host.focus(); });
 $('share-changes').addEventListener('change', (e) => app.save({ shareChanges: e.target.checked }));
+$('share-usage').addEventListener('change', (e) => app.save({ shareUsage: e.target.checked }));
+$('usage-chip').addEventListener('click', () => { pickTab('work'); panels.show('usage'); });
 $('note-form').addEventListener('submit', (e) => { e.preventDefault(); const box = e.target.querySelector('input'); if (box.value.trim()) app.room('hostNote', box.value); box.value = ''; });
 
 // A question in the app's own style. Resolves to true or false.
