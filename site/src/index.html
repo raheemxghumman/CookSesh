@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CookSesh: join a live terminal</title>
+<meta name="description" content="Got a room ID and password? Join a friend's terminal or Claude Code session live, right in your browser. Nothing to install.">
+<meta name="theme-color" content="#ff5a1f">
+<meta property="og:title" content="CookSesh">
+<meta property="og:description" content="Pull up to the sesh. Watch, chat and code together in one live terminal.">
+<meta property="og:image" content="https://cooksesh.netlify.app/og.png">
+<meta property="og:url" content="https://cooksesh.netlify.app/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/assets/bagel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<canvas id="stage" aria-hidden="true"></canvas>
+<div id="progress" aria-hidden="true"></div>
+<header>
+  <a class="logo" href="#join"><img src="/icon.svg" alt="" width="38" height="38">CookSesh</a>
+  <nav><a href="#steps">How it works</a><a href="#safe">Safety</a><a href="#faq">FAQ</a><a class="host-link" href="https://github.com/raheemxghumman/CookSesh">Host a sesh</a></nav>
+</header>
+
+<main>
+<section id="join" class="hero" data-scene style="--tone:#ff5a1f">
+  <div class="hero-copy">
+    <h1><span>Pull up to </span><span>the sesh</span></h1>
+    <p class="lead">Got a room ID and password? Drop them in and you're looking at your friend's terminal, live. Nothing to install.</p>
+  </div>
+  <form id="ticket" class="ticket" autocomplete="off" novalidate>
+    <div id="fields">
+      <label for="room">Room ID</label>
+      <input id="room" class="code" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="ABC-234" maxlength="200" aria-describedby="say">
+      <label for="pass">Password</label>
+      <input id="pass" class="code" autocapitalize="characters" spellcheck="false" placeholder="ABCD-2345" maxlength="200" aria-describedby="say">
+      <label for="name">Your name</label>
+      <input id="name" autocomplete="nickname" placeholder="What should they call you?" maxlength="40">
+    </div>
+    <p id="say" role="status"></p>
+    <button id="go" type="submit"><span>Let me in</span></button>
+    <p class="tip">Tip: paste the whole invite into any box.</p>
+  </form>
+</section>
+
+<section id="screens" data-scene style="--tone:#ffc331"><div class="words">
+  <h2 class="rise">Same terminal, every screen</h2>
+  <p class="rise">Laptop, big monitor or the phone in your hand. Everyone sees the same thing at the same moment, and it scales to fit without wrecking the host's layout.</p>
+</div></section>
+
+<section id="heat" data-scene style="--tone:#ff7a66"><div class="words">
+  <h2 class="rise">The host runs the stove</h2>
+  <p class="rise">Every guest gets their own heat setting. Turn the knob to see what each one can do.</p>
+  <div class="dial rise">
+    <button id="knob" type="button" role="slider" aria-label="Guest access" aria-valuemin="1" aria-valuemax="5"><i></i></button>
+    <div><strong id="heat-name"></strong><p id="heat-text"></p></div>
+  </div>
+</div></section>
+
+<section id="line" data-scene style="--tone:#8fd3a6"><div class="words">
+  <h2 class="rise">One order at a time</h2>
+  <p class="rise">When a few people want to prompt Claude, their prompts line up. The next one goes in when the last one is done.</p>
+</div>
+  <div class="rail" id="rail" aria-hidden="true"></div>
+</section>
+
+<section id="talk" data-scene style="--tone:#241640"><div class="words">
+  <h2 class="rise">Talk, show, ship</h2>
+  <p class="rise">Chat with everyone in the room, react, and point at the exact line you mean. When it's ready to show, the host shares their screen right next to the terminal.</p>
+</div>
+  <div class="talk" id="chatter" aria-hidden="true"></div>
+</section>
+
+<section id="safe" data-scene style="--tone:#8fb8ff"><div class="words">
+  <h2 class="rise">Nobody just walks in</h2>
+  <p class="rise">A sesh is invite only, and the host stays in charge the whole time.</p>
+  <ul class="checks">
+    <li class="rise">The host lets each person in, one by one</li>
+    <li class="rise">Everyone starts out watching</li>
+    <li class="rise">The host can lock the room or remove anyone</li>
+    <li class="rise">Your password is never sent to this site</li>
+  </ul>
+</div></section>
+
+<section id="steps" class="paper" data-scene style="--tone:#fff4e2"><div class="wide">
+  <h2 class="rise">Three steps and you're cooking</h2>
+  <ol class="steps">
+    <li class="tilt rise"><b>1</b><h3>The host starts a sesh</h3><p>They open a project folder in CookSesh, with a terminal or with Claude Code.</p></li>
+    <li class="tilt rise"><b>2</b><h3>They send the invite</h3><p>A short link, a QR code, or a room ID with a password. The same invite keeps working.</p></li>
+    <li class="tilt rise"><b>3</b><h3>You pull up</h3><p>Open the link or type the codes here. The host lets you in and you're live.</p></li>
+  </ol>
+  <h2 id="faq" class="rise">Good questions</h2>
+  <div class="faq">
+    <details class="rise"><summary>Do I need an account or an install to join?</summary><p>No. Guests only need a browser, on a computer or a phone. Only the host runs the CookSesh app, on Windows.</p></details>
+    <details class="rise"><summary>What can I do once I'm in?</summary><p>You start out watching. The host can let you suggest prompts, send prompts to Claude, or type in the terminal. You can always chat, react and point at a line.</p></details>
+    <details class="rise"><summary>Is my password sent to this site?</summary><p>No. This site only keeps the room's current address, locked with the password. Your browser unlocks it by itself, then takes you straight to the host.</p></details>
+    <details class="rise"><summary>Who can see what I type?</summary><p>Everyone in the room. The terminal and the chat are shared with the host and the other guests, so treat it like talking out loud.</p></details>
+    <details class="rise"><summary>The host stopped sharing. Do I need a new invite?</summary><p>No. Keep your invite. It works again as soon as the host starts sharing, unless they made a new link.</p></details>
+    <details class="rise"><summary>What does it cost?</summary><p>Nothing. CookSesh is free and open source.</p></details>
+  </div>
+</div></section>
+
+<section id="host" class="last" data-scene style="--tone:#ff5a1f"><div class="words">
+  <h2 class="rise">Your kitchen, your rules</h2>
+  <p class="rise">Host from Windows with the free, open source app. Friends join from any browser.</p>
+  <p class="actions rise"><a class="big" href="https://github.com/raheemxghumman/CookSesh">Get CookSesh on GitHub</a><a href="#join">I have a room ID</a></p>
+</div>
+  <footer><span>CookSesh is free and open source.</span><a href="https://github.com/raheemxghumman/CookSesh">GitHub</a><a href="#join">Join a sesh</a></footer>
+</section>
+</main>
+<div id="dive" aria-hidden="true"></div>
+<script type="module" src="/main.js"></script>
+</body>
+</html>
