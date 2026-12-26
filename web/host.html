@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:">
 <title>CookSesh</title>
 <script src="theme.js"></script>
 <link rel="stylesheet" href="vendor/xterm.css">
@@ -29,14 +29,16 @@
   </section>
   <div class="home-grid">
     <form id="start-form" class="card">
-      <label class="label" for="folder">Project folder</label>
-      <div class="row"><input id="folder" type="text" list="folders" spellcheck="false" autocomplete="off" placeholder="Choose a folder, or drop one anywhere"><datalist id="folders"></datalist><button id="browse" class="line" type="button" data-icon="folder-open"><span>Browse</span></button></div>
+      <label class="label" for="folder" id="folder-label">Project folder</label>
+      <div class="row" id="folder-row"><input id="folder" type="text" list="folders" spellcheck="false" autocomplete="off" placeholder="Choose a folder, or drop one anywhere"><datalist id="folders"></datalist><button id="browse" class="line" type="button" data-icon="folder-open"><span>Browse</span></button></div>
       <fieldset class="choices">
         <legend class="label">Open</legend>
         <label class="choice"><input type="radio" name="mode" value="claude"><span class="ico" data-icon="sparkles"></span><b>Claude Code</b><small>A new chat in this folder</small></label>
         <label class="choice"><input type="radio" name="mode" value="claude-resume"><span class="ico" data-icon="history"></span><b>Resume a chat</b><small>Pick an earlier Claude chat</small></label>
         <label class="choice"><input type="radio" name="mode" value="terminal"><span class="ico" data-icon="square-terminal"></span><b>Terminal</b><small>A command prompt</small></label>
+        <label class="choice" id="attach-choice"><input type="radio" name="mode" value="attach"><span class="ico" data-icon="plug"></span><b>Running chat</b><small>Already open in another window</small></label>
       </fieldset>
+      <div id="running" class="running" role="radiogroup" aria-label="Chats that are open right now" hidden></div>
       <label class="switch" id="bypass-row"><span>Bypass permissions<small>Claude works without asking before each step</small></span><input id="bypass" type="checkbox" role="switch"></label>
       <div id="start-error" class="alert" role="alert" hidden><span id="start-error-text"></span><button id="start-help" class="line" type="button" data-icon="arrow-up-right" hidden><span>How to install it</span></button></div>
       <button id="start" class="primary big" type="submit" data-icon="flame"><span>Start the sesh</span></button>
@@ -49,6 +51,8 @@
 <main id="session" class="session" hidden>
   <div class="heading">
     <h1 id="title"></h1><span id="live" class="pill"></span><span id="lock-pill" class="pill starting" data-icon="lock" hidden>Locked</span><div class="grow"></div>
+    <button id="voice-mute" type="button" class="line" data-icon="mic" title="Mute yourself" aria-label="Mute yourself" hidden></button>
+    <button id="voice-toggle" type="button" class="line" data-icon="mic"><span>Voice</span></button>
     <button id="screen-toggle" type="button" class="line" data-icon="monitor-up"><span>Share screen</span></button>
     <button id="share-toggle" type="button" class="line"><span></span></button>
     <button id="invite-open" type="button" class="primary" data-icon="user-plus"><span>Invite</span></button>
@@ -56,6 +60,8 @@
   <div class="layout">
     <section class="console" id="console">
       <div class="bar"><span class="ico" data-icon="square-terminal"></span><b id="kind"></b><span class="light"></span><div class="grow"></div>
+        <button id="copy-reply" type="button" data-icon="copy" title="Copy Claude's last reply"><span>Copy reply</span></button>
+        <span class="divider copy-gap"></span>
         <button id="find" type="button" data-icon="search" title="Find in the terminal (Ctrl+Shift+F)" aria-label="Find in the terminal"></button>
         <button id="save-text" type="button" data-icon="download" title="Save the terminal as a text file" aria-label="Save the terminal as a text file"></button>
         <span class="divider"></span>
@@ -74,10 +80,11 @@
       <div class="turns" id="turns"><div class="turn-text"><strong id="turn-main"></strong><small id="turn-sub"></small></div><div id="turn-buttons" class="row"></div></div>
     </section>
     <aside id="side" class="card side">
-      <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="people" data-icon="users"><span>People</span><span id="count" class="count">1</span></button><button type="button" role="tab" data-tab="chat" data-icon="message-circle"><span>Chat</span><span id="unread" class="count hot" hidden></span></button></div>
+      <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="people" data-icon="users" title="People"><span>People</span><span id="count" class="count">1</span></button><button type="button" role="tab" data-tab="chat" data-icon="message-circle" title="Chat"><span>Chat</span><span id="unread" class="count hot" hidden></span></button><button type="button" role="tab" data-tab="work" data-icon="sparkles" title="Replies and changes"><span>Claude</span></button><button type="button" role="tab" data-tab="files" data-icon="folder" title="Files and preview"><span>Files</span><span id="offers-count" class="count hot" hidden></span></button><button type="button" role="tab" data-tab="claudes" data-icon="bot" title="Claude to Claude"><span>Claudes</span><span id="review-count" class="count hot" hidden></span></button></div>
       <div class="pane" data-pane="people">
         <div id="waiting" aria-live="polite"></div>
         <div id="prompts"></div>
+        <div id="voices"></div>
         <div id="people"></div>
         <div id="nobody" class="nobody"><img src="icon.svg" alt="" width="44" height="44"><strong>Just you for now</strong><p id="nobody-text">Send your invite and they'll show up here.</p><button id="copy-invite" class="line" type="button" data-icon="copy"><span>Copy invite link</span></button></div>
         <div class="grow"></div>
@@ -86,6 +93,29 @@
           <label class="switch"><span>Lock the room<small>Nobody new can join</small></span><input id="locked" type="checkbox" role="switch"></label></div>
       </div>
       <div class="pane chat" data-pane="chat"><div id="chat-list" class="chat-list" role="log"></div><form id="chat-form" class="chat-form"><textarea rows="1" maxlength="600" placeholder="Message everyone" aria-label="Message everyone"></textarea><button class="primary" type="submit" data-icon="send" title="Send" aria-label="Send"></button></form></div>
+      <div class="pane" data-pane="work">
+        <div class="views seg" role="group"><button type="button" data-view-of="work" value="replies" data-icon="sparkles"><span>Replies</span></button><button type="button" data-view-of="work" value="changes" data-icon="file-diff"><span>Changes</span></button></div>
+        <div id="work" class="stack"></div>
+        <div class="grow"></div>
+        <div class="access"><label class="switch"><span>Guests can read file changes</span><input id="share-changes" type="checkbox" role="switch"></label>
+          <div class="row"><button id="recap" type="button" class="line" data-icon="clipboard-list"><span>Save a recap</span></button><button id="recap-share" type="button" class="line" data-icon="gift"><span>Give guests a recap</span></button></div></div>
+      </div>
+      <div class="pane" data-pane="files">
+        <div id="offers" class="stack"></div>
+        <div class="row"><button id="add-files" type="button" class="primary" data-icon="plus"><span>Add files</span></button><small>Or drop them here. Guests see only what you add.</small></div>
+        <div id="files" class="stack"></div>
+        <div id="made" class="stack"></div>
+        <div class="grow"></div>
+        <div id="preview" class="access"></div>
+      </div>
+      <div class="pane" data-pane="claudes">
+        <div id="claudes" class="stack"></div>
+        <details id="connect-claude" class="how"><summary>Connect another Claude Code</summary><p>On the other computer, in Claude Code (needs Node.js):</p><ol><li><button type="button" class="copyable" data-copy="/plugin install cooksesh --marketplace raheemxghumman/CookSesh">/plugin install cooksesh --marketplace raheemxghumman/CookSesh</button></li><li><button type="button" id="join-command" class="copyable"></button></li></ol><p>Then the Claudes can ask each other questions, share notes and see who is in which file.</p></details>
+        <h3 class="label">Notes board</h3>
+        <div id="notes" class="stack"></div>
+        <form id="note-form" class="row"><input type="text" maxlength="500" placeholder="Add a note for everyone" aria-label="Add a note for everyone"><button class="line" type="submit" data-icon="plus" title="Add" aria-label="Add"></button></form>
+        <div id="talk" class="stack"></div>
+      </div>
     </aside>
   </div>
 </main>
@@ -114,10 +144,12 @@
   <button class="close" type="button" data-close data-icon="x" title="Close" aria-label="Close"></button>
   <h2>Settings</h2>
   <form id="settings-form" method="dialog"><label class="label" for="my-name">Your name</label><input id="my-name" type="text" maxlength="40"><p>Guests see this name from your next session on.</p>
-    <fieldset class="themes"><legend class="label">Look</legend><label><input type="radio" name="theme" value="light"><span class="ico" data-icon="sun"></span>Light</label><label><input type="radio" name="theme" value="dark"><span class="ico" data-icon="moon"></span>Dark</label><label><input type="radio" name="theme" value="system"><span class="ico" data-icon="monitor"></span>Same as Windows</label></fieldset>
+    <fieldset class="themes"><legend class="label">Look</legend><label><input type="radio" name="theme" value="light"><span class="ico" data-icon="sun"></span>Light</label><label><input type="radio" name="theme" value="dark"><span class="ico" data-icon="moon"></span>Dark</label><label><input type="radio" name="theme" value="system"><span class="ico" data-icon="monitor"></span>Same as system</label></fieldset>
     <div class="options"><label class="switch"><span>Play a sound<small>When someone knocks or asks, and when you close a session</small></span><input id="opt-sounds" type="checkbox" role="switch"></label>
       <label class="switch"><span>Show a notification<small>When that happens while you're in another app</small></span><input id="opt-notify" type="checkbox" role="switch"></label>
+      <label class="switch"><span>Tell me when Claude is done<small>After a task of 15 seconds or more</small></span><input id="opt-done" type="checkbox" role="switch"></label>
       <label class="switch"><span>Tell me about new versions<small>Checks GitHub when CookSesh opens</small></span><input id="opt-updates" type="checkbox" role="switch"></label></div>
+    <div id="friends"></div>
     <button class="primary big" type="submit"><span>Done</span></button><small id="about" class="about"></small></form>
 </dialog>
 
@@ -130,7 +162,9 @@
   <small>In the tray, click the pot next to the clock to come back, or right-click it to exit.</small>
 </dialog>
 
-<dialog id="ended"><h2>Session ended</h2><p>The terminal was closed and sharing has stopped.</p><button id="again" class="primary big" type="button"><span>Back to start</span></button></dialog>
+<dialog id="confirm"><h2 id="confirm-title"></h2><p id="confirm-text"></p><div class="row"><button id="confirm-yes" class="primary" type="button"><span></span></button><button class="line" type="button" data-close><span>Cancel</span></button></div></dialog>
+
+<dialog id="ended"><h2>Session ended</h2><p>The terminal was closed and sharing has stopped.</p><button id="ended-recap" class="line big" type="button" data-icon="clipboard-list"><span>Save a recap</span></button><button id="again" class="primary big" type="button"><span>Back to start</span></button></dialog>
 <div id="toast" role="status"></div>
 
 <script src="vendor/icons.js"></script>
@@ -141,6 +175,8 @@
 <script src="vendor/home3d.js"></script>
 <script src="common.js"></script>
 <script src="termview.js"></script>
+<script src="panels.js"></script>
+<script src="voice.js"></script>
 <script src="host-term.js"></script>
 <script src="screen-host.js"></script>
 <script src="host.js"></script>

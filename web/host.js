@@ -1,5 +1,5 @@
 'use strict';
-/* global $, el, icon, button, avatar, toast, tabs, turnText, Chat, ROLE_INFO, HostTerm, ScreenShare, Home3D, reactions, chime, morph, isDark, setAppTheme, app */
+/* global $, el, icon, button, avatar, toast, tabs, turnText, copyables, Chat, Panels, VoiceBar, VoiceChat, clock, size_, ROLE_INFO, HostTerm, ScreenShare, Home3D, reactions, chime, morph, isDark, setAppTheme, app */
 let host = null; // the terminal
 let view = null;
 let running = false;
@@ -17,8 +17,25 @@ $('ended').addEventListener('cancel', (e) => e.preventDefault());
 const chosenMode = () => document.querySelector('input[name=mode]:checked')?.value || 'claude';
 const atHome = () => !$('home').hidden;
 let dragging = false;
+let lookTimer = null;
+// Claude Code chats that are open in other windows. Sharing one only mirrors it.
+async function showRunning() {
+  if (!atHome()) { clearInterval(lookTimer); return; }
+  const list = await app.running();
+  const chosen = document.querySelector('input[name=running]:checked')?.value;
+  redraw('running', list, () => (list.length ? [...list.map((c, i) => el('label', {}, el('input', { type: 'radio', name: 'running', value: c.pid, checked: chosen ? chosen === String(c.pid) : i === 0 }), icon('sparkles'),
+    el('span', {}, el('b', { textContent: c.name || folderName(c.cwd) }), el('small', { textContent: `${folderName(c.cwd)} \u00b7 ${c.busy ? 'working right now' : 'waiting for a prompt'}` })))),
+  el('small', { textContent: 'The chat goes on in its own window. CookSesh shows it to your guests, and closing CookSesh only stops the sharing.' })]
+    : [el('p', { className: 'none', textContent: 'No Claude Code chat is open in another window right now. Start one, and it shows up here.' })]));
+}
 function syncChoices() {
-  $('bypass-row').hidden = chosenMode() === 'terminal';
+  const attach = chosenMode() === 'attach';
+  $('bypass-row').hidden = attach || chosenMode() === 'terminal';
+  $('folder-row').hidden = $('folder-label').hidden = attach;
+  $('running').hidden = !attach;
+  $('start').querySelector('span').textContent = attach ? 'Share this chat' : 'Start the sesh';
+  clearInterval(lookTimer);
+  if (attach) { showRunning(); lookTimer = setInterval(showRunning, 3000); }
   // More heat under the pot when Claude is let loose, and while a folder hovers.
   pot?.heat(dragging ? 1 : chosenMode() !== 'terminal' && $('bypass').checked ? 0.5 : 0);
 }
@@ -99,6 +116,12 @@ $('browse').addEventListener('click', async () => {
 });
 $('start-form').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (chosenMode() === 'attach') {
+    const pick = document.querySelector('input[name=running]:checked');
+    if (!pick) { showError('Open a Claude Code chat in another window first.'); return; }
+    startSession({ attach: Number(pick.value), mode: 'claude', name: pick.parentElement.querySelector('b').textContent });
+    return;
+  }
   const cwd = $('folder').value.trim();
   if (!cwd) { showError('Choose a project folder first.'); $('folder').focus(); return; }
   startSession({ mode: chosenMode(), cwd, bypass: chosenMode() !== 'terminal' && $('bypass').checked });
@@ -126,6 +149,8 @@ addEventListener('drop', async (e) => {
   if (atHome()) {
     const dir = files[0] && await app.droppedFolder(files[0]);
     if (dir) setFolder(dir); else showError("That didn't look like a folder. Drop a folder, or a file inside one.");
+  } else if (running && $('side').contains(e.target) && !document.querySelector('dialog[open]')) {
+    shareFiles(files.map((f) => app.droppedPath(f)).filter(Boolean));
   } else if (running && host.live && !document.querySelector('dialog[open]')) {
     const paths = files.map((f) => app.droppedPath(f)).filter(Boolean);
     if (paths.length) { app.input(`${paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' ')} `); host.focus(); }
@@ -139,12 +164,15 @@ $('settings-open').addEventListener('click', async () => {
   prefs = settings;
   $('my-name').value = settings.name;
   document.querySelector(`input[name=theme][value=${settings.theme}]`).checked = true;
-  for (const k of ['sounds', 'notify', 'updates']) $(`opt-${k}`).checked = settings[k];
+  for (const k of ['sounds', 'notify', 'done', 'updates']) $(`opt-${k}`).checked = settings[k];
+  const list = settings.friends || [];
+  $('friends').replaceChildren(...(list.length ? [el('b', { className: 'label small', textContent: 'Trusted friends' }), el('small', { textContent: 'They join without asking, with the access they had last time.' }), ...list.map((f) => el('div', { className: 'file' }, avatar(f.name), el('span', { className: 'path' }, el('b', { textContent: f.name }), el('small', { textContent: ROLE_INFO[f.role]?.name || '' })),
+    button('Remove', null, (e) => { app.save({ forget: f.key }); e.currentTarget.parentElement.remove(); }, 'line')))] : []));
   $('about').textContent = `CookSesh ${version}`;
   $('settings').showModal();
 });
 document.querySelectorAll('input[name=theme]').forEach((r) => r.addEventListener('change', () => app.save({ theme: r.value })));
-for (const k of ['sounds', 'notify', 'updates']) $(`opt-${k}`).addEventListener('change', (e) => { prefs[k] = e.target.checked; app.save({ [k]: e.target.checked }); });
+for (const k of ['sounds', 'notify', 'done', 'updates']) $(`opt-${k}`).addEventListener('change', (e) => { prefs[k] = e.target.checked; app.save({ [k]: e.target.checked }); });
 $('theme').addEventListener('click', () => app.save({ theme: isDark() ? 'light' : 'dark' }));
 $('settings-form').addEventListener('submit', () => app.save({ name: $('my-name').value }));
 
@@ -164,7 +192,7 @@ async function startSession(options) {
   const failed = async (r) => {
     $('start').disabled = false;
     const { settings } = await app.init();
-    showHome(options.recent ? settings : { ...settings, ...options }, r.error, r.help);
+    showHome(options.recent ? settings : { ...settings, ...options, cwd: options.cwd || settings.cwd, mode: options.attach ? 'attach' : options.mode }, r.error, r.help);
   };
   const ready = await app.check(options);
   if (ready.error) { failed(ready); return; }
@@ -172,21 +200,35 @@ async function startSession(options) {
   $('title').textContent = options.name || folderName(options.cwd || '');
   $('kind').textContent = options.mode === 'terminal' ? 'Terminal' : 'Claude Code';
   chat.clear();
+  panels.clear();
+  drawn.clear();
+  clearInterval(lookTimer);
+  const attached = !!options.attach;
+  document.body.classList.toggle('attached', attached);
+  document.body.classList.toggle('no-claude', options.mode === 'terminal');
   pickTab('people');
   await morph(() => { $('home').hidden = true; $('session').hidden = false; $('new-window').hidden = false; });
   pot?.stop();
   host?.dispose();
-  host = new HostTerm($('term-box'), { claude: options.mode !== 'terminal', fontSize, onFont: (n) => { fontSize = n; $('reset-size').textContent = `${Math.round(n / 15 * 100)}%`; } });
+  host = new HostTerm($('term-box'), { claude: options.mode !== 'terminal', attached, fontSize, onFont: (n) => { fontSize = n; $('reset-size').textContent = `${Math.round(n / 15 * 100)}%`; } });
   view = host.view;
   view.onPointing = (on) => $('point').classList.toggle('on', on);
   const grid = await host.open();
   const r = await app.start({ ...options, ...grid });
+  if (r.admin && !options.admin) {
+    $('start').disabled = false;
+    if (await sure('Ask Windows for permission?', r.error, 'Continue')) return startSession({ ...options, admin: true });
+    failed({ error: 'That chat was not shared.' });
+    return;
+  }
   if (r.error) { failed(r); return; }
+  $('title').textContent = r.name;
   $('start').disabled = false;
   running = true;
   host.live = true;
   host.focus();
   host.refit(); // the window may have changed size while starting
+  panels.feed(await app.feed());
 }
 
 app.onTerm((m) => host?.handle(m));
@@ -228,7 +270,7 @@ $('focus').addEventListener('click', () => {
 
 // ---------- people ----------
 
-const pickTab = tabs($('side'), (name) => { if (name === 'chat') chat.shown(); });
+const pickTab = tabs($('side'), (name) => { if (name === 'chat') chat.shown(); if (name === 'files') showMade(); });
 const chat = new Chat({
   list: $('chat-list'), form: $('chat-form'), badge: $('unread'), isMine: (m) => m.from === 'host', openLink: (u) => app.openLink(u),
   send: (text) => app.room('hostChat', text), visible: () => $('side').dataset.current === 'chat' && !document.body.classList.contains('focused'),
@@ -246,6 +288,12 @@ function roleSelect(current, onchange, label) {
 
 const picked = new Map(); // role chosen on a join request, before letting them in
 function requestCard(r) {
+  if (r.kind === 'claude') {
+    return el('div', { className: 'ask-card' },
+      el('div', { className: 'who' }, el('span', { className: 'avatar bot' }, icon('bot')), el('span', {}, el('b', { textContent: `${r.name}'s Claude` }), el('small', { textContent: 'Wants to connect to this room' }))),
+      el('small', { textContent: "It can read this session's prompts, replies, changes and notes. What it asks your Claude waits for your OK." }),
+      el('div', { className: 'row' }, button('Connect', 'check', () => { app.room('answer', r.id, true); pickTab('claudes'); }, 'primary'), button('Decline', null, () => app.room('answer', r.id, false), 'line')));
+  }
   const role = picked.get(r.id) || state.defaultRole;
   const hint = el('small', { textContent: ROLE_INFO[role].text });
   return el('div', { className: 'ask-card' },
@@ -257,22 +305,32 @@ function requestCard(r) {
 }
 function suggestionCard(s) {
   return el('div', { className: 'ask-card' },
-    el('b', { textContent: `${s.name} suggests` }), el('blockquote', { textContent: s.text }),
+    el('b', { textContent: `${s.name} suggests` }), el('blockquote', { textContent: s.text }), pictures(s.images),
+    s.votes ? el('small', { className: 'votes' }, icon('thumbs-up'), `${s.votes} ${s.votes === 1 ? 'vote' : 'votes'}`) : null,
     el('div', { className: 'row' },
       button(state.claude.on ? 'Send to Claude' : 'Type it in', 'check', () => app.room('resolveSuggestion', s.id, true), 'primary'),
       button('Skip', null, () => app.room('resolveSuggestion', s.id, false), 'line')));
 }
 // What guests asked Claude: the one it is on now, then everyone waiting, in order.
-function promptCard(name, status, text, onRemove) {
+// Pictures a guest attached, small. A click opens one in full.
+function pictures(ids = []) {
+  if (!ids.length) return null;
+  return el('div', { className: 'pictures' }, ...ids.map((id) => {
+    const img = el('img', { alt: 'Attached picture', tabIndex: 0, onclick: () => img.classList.toggle('full') });
+    app.picture(id).then((src) => { if (src) img.src = src; });
+    return img;
+  }));
+}
+function promptCard(name, status, text, onRemove, images) {
   return el('div', { className: `prompt-card${onRemove ? '' : ' now'}` },
     el('div', { className: 'who' }, avatar(name), el('span', {}, el('b', { textContent: name }), el('small', { textContent: status })),
       onRemove ? el('button', { type: 'button', className: 'remove', title: `Remove ${name}'s prompt`, ariaLabel: `Remove ${name}'s prompt`, onclick: onRemove }, icon('x')) : null),
-    el('blockquote', { textContent: text, tabIndex: 0 }));
+    el('blockquote', { textContent: text, tabIndex: 0 }), pictures(images));
 }
 function promptCards({ claude, queue }) {
   const cards = [
     ...(claude.busy && claude.text ? [promptCard(claude.by, 'Claude is on it now', claude.text)] : []),
-    ...queue.map((q, i) => promptCard(q.name, q.sending ? 'Going to Claude now' : `#${i + 1} in line`, q.text, q.sending ? null : () => app.room('dropPrompt', q.id))),
+    ...queue.map((q, i) => promptCard(q.name, q.sending ? 'Going to Claude now' : `#${i + 1} in line`, q.text, q.sending ? null : () => app.room('dropPrompt', q.id), q.images)),
   ];
   return cards.length ? [el('h3', { className: 'label', textContent: 'Prompts from guests' }), ...cards] : [];
 }
@@ -288,8 +346,10 @@ function personRow(g) {
     actions.push(button('Give keyboard', 'keyboard', () => app.room('giveKeyboard', g.id), 'line'));
   }
   const status = g.asks === 'prompt' ? 'Asks to send a prompt' : g.asks === 'keyboard' ? 'Asks for the keyboard' : g.status || ROLE_INFO[g.role].text.split('.')[0];
+  const trust = g.friend && el('button', { type: 'button', className: `remove star${g.friend === 'yes' ? ' on' : ''}`, title: g.friend === 'yes' ? `${g.name} joins without asking. Click to stop that.` : `Trust ${g.name}: next time they join without asking`, ariaPressed: g.friend === 'yes', ariaLabel: `Trust ${g.name}`,
+    onclick: () => { app.room('trust', g.id, g.friend !== 'yes'); toast(g.friend === 'yes' ? `${g.name} has to knock again next time.` : `${g.name} joins without asking from now on.`); } }, icon('star'));
   return el('div', { className: `person${g.asks ? ' asking' : ''}${g.connected ? '' : ' away'}`, dataset: { name: g.name } },
-    el('div', { className: 'who' }, avatar(g.name), el('span', {}, el('b', { textContent: g.name }), el('small', { textContent: status })),
+    el('div', { className: 'who' }, avatar(g.name), el('span', {}, el('b', { textContent: g.name }), el('small', { textContent: status })), trust || null,
       el('button', { type: 'button', className: 'remove', title: `Remove ${g.name}`, ariaLabel: `Remove ${g.name}`, onclick: () => app.room('removeGuest', g.id) }, icon('log-out'))),
     roleSelect(g.role, (v) => app.room('setRole', g.id, v), `Access for ${g.name}`),
     actions.length ? el('div', { className: 'row' }, ...actions) : null);
@@ -344,6 +404,18 @@ app.onState((s) => {
   $('screen-toggle').classList.toggle('on', s.screen);
 
   const roles = s.claude.room;
+  panels.update(s);
+  voiceBar.draw(s.voice);
+  if (voice.on && !s.voice.some((v) => v.id === 'host')) voice.stop();
+  redraw('voices', s.voice.map((v) => [v.n, v.name, v.muted]), () => (s.voice.length ? [el('h3', { className: 'label', textContent: 'In voice' }), el('div', { className: 'voices' }, ...s.voice.map((v) => el('span', { className: 'voice', dataset: { voice: v.n, me: v.id === 'host' ? 'yes' : '' } }, avatar(v.name, v.id === 'host'), el('span', { textContent: v.name }), v.muted ? icon('mic-off') : null,
+    v.id === 'host' ? null : el('button', { type: 'button', className: 'remove', title: `Take ${v.name} out of voice`, ariaLabel: `Take ${v.name} out of voice`, onclick: () => app.room('dropVoice', v.id) }, icon('x')))))] : []));
+  redraw('offers', s.offers, () => s.offers.map(offerCard));
+  $('offers-count').textContent = s.offers.length;
+  $('offers-count').hidden = !s.offers.length;
+  redraw('preview', [s.preview, s.live], () => previewBox(s.preview, s.live));
+  if (JSON.stringify(s.files) !== JSON.stringify(before?.files)) showMade();
+  $('share-changes').checked = s.shareChanges;
+  if (s.invite) { $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:sesh ${s.invite.id} ${s.invite.pass}`; }
   redraw('waiting', [s.requests, s.suggestions, s.claude.on, s.defaultRole], () => [...s.requests.map(requestCard), ...s.suggestions.map(suggestionCard)]);
   redraw('prompts', [s.queue, s.claude.busy, s.claude.by, s.claude.text], () => promptCards(s));
   redraw('people', [s.guests, s.keyboard, roles], () => s.guests.map(personRow));
@@ -392,6 +464,82 @@ app.onState((s) => {
 $('default-role').addEventListener('change', (e) => app.save({ defaultRole: e.target.value }));
 $('ask-first').addEventListener('change', (e) => app.save({ askFirst: e.target.checked }));
 $('locked').addEventListener('change', (e) => app.room('setLocked', e.target.checked));
+
+// ---------- Claude: replies, changes, files, other Claudes ----------
+
+const panels = new Panels({
+  host: true, openLink: (u) => app.openLink(u), copy: (t) => app.copy(t), room: (...a) => app.room(...a), removeFile: (id) => app.room('removeFile', id),
+  review: (n) => { const more = n > Number($('review-count').textContent || 0); $('review-count').textContent = n; $('review-count').hidden = !n; if (more && $('side').dataset.current !== 'claudes' && !document.body.classList.contains('focused')) pickTab('claudes'); },
+});
+copyables((t) => app.copy(t));
+app.onFeed((m) => { panels.feed(m); if (m.changes && $('side').dataset.current === 'files') showMade(); });
+app.onDone((m) => { if (prefs.sounds) chime('done'); if (!document.hasFocus() || m.by !== prefs.name) toast(`Claude is done with ${m.by}'s prompt.`, { label: 'Copy the reply', run: () => panels.copyLast() }); });
+$('copy-reply').addEventListener('click', () => { panels.copyLast(); host.focus(); });
+$('share-changes').addEventListener('change', (e) => app.save({ shareChanges: e.target.checked }));
+$('note-form').addEventListener('submit', (e) => { e.preventDefault(); const box = e.target.querySelector('input'); if (box.value.trim()) app.room('hostNote', box.value); box.value = ''; });
+
+// A question in the app's own style. Resolves to true or false.
+function sure(title, text, yes) {
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('confirm-yes').querySelector('span').textContent = yes;
+  return new Promise((resolve) => {
+    let ok = false;
+    $('confirm-yes').onclick = () => { ok = true; $('confirm').close(); };
+    $('confirm').addEventListener('close', () => resolve(ok), { once: true });
+    $('confirm').showModal();
+  });
+}
+async function shareFiles(paths) {
+  if (paths) {
+    const risky = await app.secretOnes(paths);
+    if (risky.length && !await sure('This may hold passwords', `${risky.join(', ')} usually contains passwords or keys. Everyone in the room could download it.`, 'Share it anyway')) return;
+  }
+  const r = await app.shareFiles(paths);
+  if (r?.error) toast(r.error); else if (r?.added) toast(r.added === 1 ? 'Your guests can download it now.' : `Your guests can download these ${r.added} files now.`);
+}
+$('add-files').addEventListener('click', () => shareFiles());
+async function showMade() {
+  const list = await app.made() || [];
+  redraw('made', list, () => (list.length ? [el('h3', { className: 'label', textContent: 'Claude made or changed these' }), ...list.map((f) => el('div', { className: 'file' }, icon(f.secret ? 'triangle-alert' : 'file'), el('span', { className: 'path', title: f.path }, el('b', { textContent: f.name.split('/').at(-1) }), el('small', { textContent: f.name.includes('/') ? f.name.split('/').slice(0, -1).join('/') : clock(f.at) })),
+    button('Add', 'plus', () => shareFiles([f.path]), 'line')))] : []));
+}
+function offerCard(o) {
+  const file = o.kind === 'file';
+  return el('div', { className: 'ask-card' }, el('b', { textContent: file ? `Claude suggests sharing ${o.name}` : `Claude suggests a live preview of port ${o.port}` }),
+    el('small', { textContent: file ? [o.why, size_(o.size)].filter(Boolean).join(' \u00b7 ') : 'Your guests could open that page in their browser.' }),
+    o.secret ? el('small', { className: 'bad', textContent: 'Careful: a file like this usually holds passwords or keys.' }) : null,
+    el('div', { className: 'row' }, button(file ? 'Share it' : 'Start it', 'check', () => app.room('resolveOffer', o.id, true), 'primary'), button('No', null, () => app.room('resolveOffer', o.id, false), 'line')));
+}
+function previewBox(p, live) {
+  const title = el('h3', { className: 'label', textContent: 'Live preview' });
+  if (p) {
+    return [title, el('small', { className: p.live === 'error' ? 'bad' : '', textContent: { starting: `Opening port ${p.port} for your guests`, on: `Your guests can open port ${p.port}. They find the button in their Files tab.`, error: p.error }[p.live] }),
+      el('div', { className: 'row' }, p.live === 'on' ? button('See it as a guest', 'external-link', () => app.openLink(p.url), 'line') : null, p.live === 'error' ? button('Try again', 'refresh-cw', () => app.preview(p.port), 'line') : null, button('Stop', 'square', () => app.preview(null), 'line'))];
+  }
+  const port = el('input', { type: 'text', inputMode: 'numeric', maxLength: 5, placeholder: '3000', ariaLabel: 'Port of the page', onfocus: () => app.ports().then((list) => { ports.replaceChildren(...(list || []).map((n) => button(String(n), null, () => { port.value = n; }, 'line'))); }) });
+  const ports = el('div', { className: 'row ports' });
+  const go = () => { const n = Number(port.value.replace(/\D/g, '')); if (!n) { port.focus(); return; } if (live !== 'on') { toast('Start sharing first, then open a preview.'); return; } app.preview(n); };
+  port.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return [title, el('small', { textContent: 'Let guests open a page that runs on this computer, such as the site you are building. Only that one port, and only for them.' }), el('div', { className: 'row' }, port, button('Start', 'play', go, 'line')), ports];
+}
+async function saveRecap(forGuests) {
+  const r = await app.saveRecap(forGuests);
+  if (r?.error) toast(`Could not save: ${r.error}`);
+  else if (r?.file) toast(forGuests ? 'Your guests can download the recap now.' : 'Recap saved.', { label: 'Show the file', run: () => app.showFile(r.file) });
+}
+$('recap').addEventListener('click', () => saveRecap(false));
+$('recap-share').addEventListener('click', () => saveRecap(true));
+$('ended-recap').addEventListener('click', () => saveRecap(false));
+
+// ---------- voice ----------
+
+const voice = new VoiceChat({ send: (d) => app.voicePiece(d), onTalk: (n) => voiceBar.talking(n), onEnd: () => { app.room('hostVoice', false); voiceBar.draw(); } });
+const voiceBar = new VoiceBar({
+  voice, mine: { joined: () => app.room('hostVoice', true), muted: (on) => app.room('hostMute', on) },
+  ready: () => { if (state?.live !== 'on') { toast('Start sharing first, then join voice.'); return false; } app.mic(); return true; },
+});
+app.onVoice((packet) => voice.hear(packet));
 
 // ---------- inviting ----------
 
@@ -449,6 +597,12 @@ app.onClosing(() => {
   if (prefs.sounds) chime('leave');
   if ($('leave').open) return;
   const inside = state?.guests?.filter((g) => g.connected).length || 0;
+  if (state?.attached) {
+    $('leave-title').textContent = 'Stop sharing this chat?';
+    $('leave-text').textContent = `The chat goes on in its own window.${inside ? ` Your ${inside === 1 ? 'guest' : `${inside} guests`} will be disconnected.` : ''} In the tray, the sharing keeps running.`;
+    $('leave').showModal();
+    return;
+  }
   $('leave-title').textContent = `Close ${$('title').textContent}?`;
   $('leave-text').textContent = `Closing stops the terminal${inside ? ` and disconnects ${inside === 1 ? 'your guest' : `your ${inside} guests`}` : ''}. In the tray, everything keeps running${state?.live === 'on' ? ' and your invite keeps working' : ''}.`;
   $('leave').showModal();
@@ -462,6 +616,7 @@ app.onExited(() => {
   running = false;
   host.live = false;
   screen_.stop();
+  voice.stop();
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   $('ended').showModal();
 });
@@ -482,6 +637,8 @@ $('again').addEventListener('click', async () => {
   $('join-site').addEventListener('click', () => app.openLink(site));
   $('version').textContent = ` \u00b7 Version ${info.version}`;
   showUpdate(info.update);
-  if (info.autoStart) startSession(info.autoStart);
+  document.body.classList.toggle('mac', app.mac);
+  $('attach-choice').hidden = !app.windows;
+  if (info.autoStart) startSession(info.autoStart.attach ? { mode: 'claude', name: 'Claude Code', ...info.autoStart } : info.autoStart);
   else showHome(info.settings);
 })();

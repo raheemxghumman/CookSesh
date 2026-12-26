@@ -2,14 +2,15 @@
 // The host's own terminal: used in the app window and in the detached window.
 /* global TermView, findBar, floatUp, el, app */
 class HostTerm {
-  constructor(box, { claude, fontSize, onFont }) {
-    Object.assign(this, { box, fontSize, onFont, live: false, last: '' });
+  constructor(box, { claude, fontSize, onFont, attached = false }) {
+    // A window that is open elsewhere keeps its own size; the picture is scaled to fit here.
+    Object.assign(this, { box, fontSize, onFont, attached, live: false, last: '' });
     box.replaceChildren();
     this.view = new TermView(box, {
       fontSize, onInput: (d) => app.input(d), openLink: (u) => app.openLink(u), onPoint: (x, y) => app.room('hostPing', x, y),
     });
     this.view.claude = claude;
-    this.view.onGrid = () => this.view._sizeFrame();
+    this.view.onGrid = () => (attached ? this.view.fitText() : this.view._sizeFrame());
     const wrap = box.parentElement;
     wrap.querySelectorAll('.find, .floats').forEach((n) => n.remove()); // from the session before
     this.floats = el('div', { className: 'floats' });
@@ -45,6 +46,7 @@ class HostTerm {
     if (!this.live) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
+      if (this.attached) { this.view.fitText(); return; }
       const g = this.view.gridThatFits();
       if (!g || !this.live || `${g.cols}x${g.rows}` === this.last) return;
       this.last = `${g.cols}x${g.rows}`;
@@ -52,6 +54,7 @@ class HostTerm {
     }, 80);
   }
   setFont(n) {
+    if (this.attached) return;
     this.fontSize = Math.max(8, Math.min(32, n));
     app.save({ fontSize: this.fontSize });
     this.onFont?.(this.fontSize);

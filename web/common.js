@@ -36,6 +36,7 @@ const hueOf = (name) => hues[[...name].reduce((h, c) => (h * 31 + c.codePointAt(
 function avatar(name, host) {
   const a = el('span', { className: 'avatar', textContent: ([...name][0] || '?').toUpperCase() });
   a.style.setProperty('--hue', host ? 18 : hueOf(name));
+  a.ariaHidden = 'true';
   return a;
 }
 
@@ -59,7 +60,7 @@ function morph(change) {
 // A short, soft sound made on the spot: no audio files.
 let audio = null;
 function chime(kind) {
-  const notes = { knock: [[587.3, 0], [784, 0.13]], ask: [[659.3, 0]], chat: [[880, 0]], leave: [[659.3, 0], [493.9, 0.14]] }[kind];
+  const notes = { knock: [[587.3, 0], [784, 0.13]], ask: [[659.3, 0]], chat: [[880, 0]], leave: [[659.3, 0], [493.9, 0.14]], done: [[523.3, 0], [659.3, 0.11], [784, 0.22]] }[kind];
   try {
     audio ||= new AudioContext();
     const t = audio.currentTime + 0.01;
@@ -179,6 +180,38 @@ function floatUp(layer, { e, name }) {
   n.addEventListener('animationend', () => n.remove());
   setTimeout(() => n.remove(), 4000); // where animations are off
   while (layer.children.length > 16) layer.firstChild.remove();
+}
+
+// Lines of a command that copy themselves when clicked.
+function copyables(copy) {
+  document.querySelectorAll('.copyable').forEach((b) => b.addEventListener('click', () => { copy(b.dataset.copy); toast('Copied.'); }));
+}
+// The voice button, the mute button next to it, and who is talking right now.
+class VoiceBar {
+  constructor({ voice, mine, ready }) {
+    Object.assign(this, { voice, mine, until: new Map() });
+    $('voice-toggle').addEventListener('click', async () => {
+      if (voice.on) { voice.stop(); return; }
+      if (!ready()) return;
+      if (!await voice.constructor.supported()) { toast('This browser is too old for voice chat. Update it to talk.'); return; }
+      try { await voice.start(); mine.joined(); this.draw(); toast('You can talk now. Everyone in voice hears you.'); } catch (e) { if (e.message !== 'left') toast(e.message); }
+    });
+    $('voice-mute').addEventListener('click', () => { voice.mute(!voice.muted); mine.muted(voice.muted); this.draw(); });
+    setInterval(() => this._talkers(), 200);
+  }
+  talking(n) { this.until.set(n, Date.now() + 350); }
+  _talkers() { document.querySelectorAll('[data-voice]').forEach((d) => d.classList.toggle('talks', (this.until.get(Number(d.dataset.voice)) || 0) > Date.now() || (d.dataset.me === 'yes' && !this.voice.muted && (this.until.get(-1) || 0) > Date.now()))); }
+  draw(list = this.list || []) {
+    this.list = list;
+    const { on, muted } = this.voice;
+    $('voice-toggle').replaceChildren(icon(on ? 'phone-off' : 'mic'), el('span', { textContent: on ? 'Leave voice' : list.length ? `Voice (${list.length})` : 'Voice' }));
+    $('voice-toggle').classList.toggle('on', on || !!list.length);
+    $('voice-mute').hidden = !on;
+    $('voice-mute').replaceChildren(icon(muted ? 'mic-off' : 'mic'));
+    $('voice-mute').classList.toggle('on', muted);
+    $('voice-mute').title = muted ? 'Unmute yourself' : 'Mute yourself';
+    $('voice-mute').ariaLabel = $('voice-mute').title;
+  }
 }
 
 function turnText(s) {

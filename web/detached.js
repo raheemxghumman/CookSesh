@@ -15,6 +15,7 @@ app.onTheme((theme) => setAppTheme(theme));
 app.bar({ color: '#212226', symbol: '#e7e7e9' }); // the terminal's bar is dark in both looks
 app.onTerm((m) => term?.handle(m));
 app.onNote((text) => toast(text));
+app.onDone((m) => toast(`Claude is done with ${m.by}'s prompt.`));
 app.onPing((m) => term?.point(m));
 app.onReact((m) => term?.react(m));
 // The chat stays in the app window; a new message still shows up here for a moment.
@@ -27,9 +28,10 @@ app.onState((s) => {
   $('asks').replaceChildren(...s.requests.map((r) => el('div', { className: 'knock' }, el('span', {}, el('b', { textContent: r.name }), ' wants to join'),
     button('Let in', 'check', () => { app.room('answer', r.id, true); term.focus(); }, 'primary'), button('Decline', null, () => { app.room('answer', r.id, false); term.focus(); }, 'line'))));
 });
+document.body.classList.toggle('mac', app.mac);
 (async () => {
-  const { settings, claude } = await app.init();
-  term = new HostTerm($('term-box'), { claude, fontSize: settings.fontSize });
+  const { settings, claude, attached } = await app.init();
+  term = new HostTerm($('term-box'), { claude, attached, fontSize: settings.fontSize });
   await app.attach(await term.open());
   term.live = true;
   term.focus();

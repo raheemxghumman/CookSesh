@@ -35,7 +35,8 @@ const ICONS = ['users', 'user-plus', 'message-circle', 'monitor-up', 'monitor-x'
   'settings', 'copy', 'check', 'x', 'eye', 'lightbulb', 'ticket', 'messages-square', 'keyboard', 'crown', 'folder', 'folder-open', 'history', 'play',
   'pause', 'refresh-cw', 'link', 'send', 'radio', 'lock-keyhole', 'columns-2', 'sparkles', 'square', 'triangle-alert', 'log-out', 'hand', 'app-window',
   'arrow-right', 'sun', 'moon', 'external-link', 'search', 'download', 'mouse-pointer-click', 'smile', 'lock', 'chevron-up', 'chevron-down', 'gift',
-  'door-open', 'arrow-up-right', 'flame', 'hourglass', 'pin'];
+  'door-open', 'arrow-up-right', 'flame', 'hourglass', 'pin', 'bot', 'file', 'file-diff', 'image-plus', 'mic', 'mic-off', 'phone-off', 'star', 'bell', 'bell-off',
+  'thumbs-up', 'clipboard-list', 'plug'];
 const icons = Object.fromEntries(ICONS.map((n) => [n, fs.readFileSync(nm('lucide-static/icons', `${n}.svg`), 'utf8').replace(/<!--[\s\S]*?-->/, '').replace(/^\s*<svg[^>]*>|<\/svg>\s*$/g, '').replace(/\s*\n\s*/g, '')]));
 fs.writeFileSync(path.join(vendor, 'icons.js'), `'use strict';\nconst ICONS = ${JSON.stringify(icons)};\n`);
 

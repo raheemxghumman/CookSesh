@@ -1,7 +1,9 @@
 'use strict';
-/* global $, el, icon, button, avatar, toast, tabs, turnText, Chat, ROLE_INFO, TermView, ScreenView, findBar, reactions, floatUp, isDark, setGuestTheme */
+/* global $, el, icon, button, avatar, toast, chime, tabs, turnText, copyables, Chat, Panels, VoiceBar, VoiceChat, ROLE_INFO, TermView, ScreenView, findBar, reactions, floatUp, isDark, setGuestTheme */
 // The address ends in #PASSWORD.Name; the part after # never leaves the browser.
+// The join page may add a proof of who you are, for hosts who trust you: .KEY.SIGNATURE
 const [rawKey, ...rawName] = location.hash.slice(1).split('.');
+const friend = rawName.length > 2 && rawName.at(-2).length === 87 && rawName.at(-1).length === 86 ? { sig: rawName.pop(), key: rawName.pop() } : null;
 const key = rawKey.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const nameFromLink = (() => { try { return decodeURIComponent(rawName.join('.')); } catch { return ''; } })();
 const store = {
@@ -93,7 +95,7 @@ $('screen-full').addEventListener('click', () => goFull($('screen-panel')));
 async function connect() {
   if (!view) await makeView();
   const sock = ws = new WebSocket(wsUrl());
-  sock.onopen = () => send({ t: 'hello', key, name: store.get(localStorage, 'name') || 'Guest', resume: store.get(sessionStorage, RESUME) });
+  sock.onopen = () => send({ t: 'hello', key, name: store.get(localStorage, 'name') || 'Guest', resume: store.get(sessionStorage, RESUME), friend });
   sock.onmessage = (e) => { if (sock === ws) receive(JSON.parse(e.data)); };
   sock.onclose = (e) => {
     if (sock !== ws || finished) return;
@@ -123,6 +125,7 @@ function receive(m) {
     retry = 0;
     host = m.host;
     view.claude = m.claude;
+    $('copy-reply').hidden = !m.claude;
     $('room-name').textContent = host ? `${host}'s sesh` : 'CookSesh';
     showTitle();
     store.set(sessionStorage, RESUME, m.resume);
@@ -130,6 +133,10 @@ function receive(m) {
     showRoom(m);
   } else if (m.t === 'chat') {
     chat.add(m.list, m.all);
+  } else if (m.t === 'feed') {
+    panels.feed(m);
+  } else if (m.t === 'done') {
+    claudeDone(m);
   } else if (m.t === 'note') {
     toast(m.text);
   } else if (m.t === 'react') {
@@ -142,6 +149,7 @@ function receive(m) {
   } else if (m.t === 'end') {
     finished = true;
     closeScreen();
+    voice.stop();
     const [title, text, go = ''] = ENDINGS[m.reason] || ENDINGS.closed;
     setStatus('off', title, 'lock-keyhole');
     const waits = m.reason === 'stopped' && invite;
@@ -153,7 +161,7 @@ function receive(m) {
 
 // ---------- the room ----------
 
-const pickTab = tabs($('side'), (name) => { if (name === 'chat') chat.shown(); });
+const pickTab = tabs($('side'), (name) => { if (name === 'chat') chat.shown(); if (name === 'files') $('files-new').hidden = true; });
 // New messages show in the tab's title too, for when the page is in the background.
 function showTitle(unread = chat.unread) {
   const name = $('room-name').textContent;
@@ -170,6 +178,7 @@ $('leave').addEventListener('click', () => {
   finished = true;
   store.drop(sessionStorage, RESUME); // coming back means knocking again
   closeScreen();
+  voice.stop();
   const [title, text, go] = ENDINGS.left;
   setStatus('off', 'You left', 'door-open');
   card({ title, text, go, then: rejoin });
@@ -179,7 +188,76 @@ pickTab('chat');
 showSide(innerWidth > 1100);
 $('side-toggle').addEventListener('click', () => showSide($('side').hidden));
 
+// ---------- Claude: replies, changes, files, other Claudes ----------
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); } catch { // older browsers
+    const t = el('textarea', { value: text });
+    document.body.append(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+}
+const withPass = () => ({ authorization: `Bearer ${store.get(sessionStorage, RESUME)}` });
+async function download(f) {
+  toast(`Getting ${f.name}`);
+  try {
+    const res = await fetch(`file/${f.id}`, { headers: withPass() });
+    if (!res.ok) throw new Error((await res.json()).error);
+    const url = URL.createObjectURL(await res.blob());
+    const a = el('a', { href: url, download: f.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) { toast(e.message || 'The download did not work. Try again.'); }
+}
+const panels = new Panels({ host: false, openLink, copy: copyText, download, badge: () => { $('files-new').hidden = !$('side').hidden && $('side').dataset.current === 'files'; } });
+copyables(copyText);
+$('copy-reply').addEventListener('click', () => panels.copyLast());
+
+// A sound when a long task is done, and a notification if this page is in the background.
+let bell = store.get(localStorage, 'bell') !== 'off';
+function showBell() { $('bell').replaceChildren(icon(bell ? 'bell' : 'bell-off')); $('bell').title = bell ? 'Sound when Claude is done: on' : 'Sound when Claude is done: off'; $('bell').setAttribute('aria-pressed', bell); }
+showBell();
+$('bell').addEventListener('click', () => {
+  bell = !bell;
+  store.set(localStorage, 'bell', bell ? 'on' : 'off');
+  showBell();
+  toast(bell ? 'You hear a sound when Claude finishes a longer task.' : 'No sound when Claude is done.');
+  if (bell) { chime('done'); if (window.Notification?.permission === 'default') Notification.requestPermission(); }
+});
+function claudeDone(m) {
+  toast(`Claude is done with ${m.by === me?.name ? 'your' : `${m.by}'s`} prompt.`, { label: 'Copy the reply', run: () => panels.copyLast() });
+  if (!bell) return;
+  chime('done');
+  if (document.hidden && window.Notification?.permission === 'granted') { try { new Notification('Claude is done', { body: m.text }); } catch { /* phones */ } }
+}
+
+// ---------- voice ----------
+
+let voiceSocket = null;
+const voice = new VoiceChat({
+  send: (d) => { if (voiceSocket?.readyState === WebSocket.OPEN && voiceSocket.bufferedAmount < 40_000) voiceSocket.send(d); },
+  onTalk: (n) => voiceBar.talking(n), onEnd: () => { voiceSocket?.close(); voiceSocket = null; voiceBar.draw(); },
+});
+const voiceBar = new VoiceBar({
+  voice, ready: () => !!room && !finished,
+  mine: {
+    joined: () => {
+      const s = voiceSocket = new WebSocket(wsUrl());
+      s.binaryType = 'arraybuffer';
+      s.onopen = () => s.send(JSON.stringify({ t: 'hello', kind: 'voice', key, resume: store.get(sessionStorage, RESUME) }));
+      s.onmessage = (e) => { if (typeof e.data !== 'string') voice.hear(e.data); };
+      s.onclose = () => { if (s === voiceSocket) { voice.stop(); toast('You left voice.'); } };
+    },
+    muted: (on) => voiceSocket?.send(JSON.stringify({ t: 'mute', on })),
+  },
+});
+
 let shownRole = '';
+let knownIdeas = 0;
 function showRoom(m) {
   const before = room;
   room = m;
@@ -192,8 +270,17 @@ function showRoom(m) {
   if (shownRole !== me.role && me.role === 'control') view.term.focus();
   shownRole = me.role;
 
+  panels.update(m);
+  voiceBar.draw(m.voice);
+  $('ideas').replaceChildren(...(m.suggestions.length ? [el('h3', { className: 'label', textContent: 'Ideas for Claude' }), ...m.suggestions.map((s) => el('div', { className: 'idea' }, el('span', {}, el('small', { textContent: s.mine ? 'Your idea' : s.name }), el('p', { textContent: s.text })),
+    el('button', { type: 'button', className: `line vote${s.voted ? ' on' : ''}`, disabled: s.mine, ariaPressed: s.voted, ariaLabel: `Vote for ${s.name}'s idea`, title: s.mine ? 'Others can vote for your idea' : 'Vote for this idea', onclick: () => send({ t: 'vote', id: s.id }) }, icon('thumbs-up'), el('span', { textContent: s.votes }))))] : []));
+  if (m.suggestions.filter((s) => !s.mine).length > knownIdeas && $('side').dataset.current !== 'people') toast('There is a new idea for Claude. Vote on it under People.', { label: 'Look', run: () => { showSide(true); pickTab('people'); } });
+  knownIdeas = m.suggestions.filter((s) => !s.mine).length;
+  $('join-command').dataset.copy = $('join-command').textContent = `/cooksesh:sesh ${invite || 'the invite link'}`;
+  const inVoice = new Map(m.voice.map((v) => [v.id === 'host' ? 'host' : v.name, v]));
   $('people').replaceChildren(...m.people.map((p) => el('div', { className: 'person' }, el('div', { className: 'who' }, avatar(p.name, p.host),
-    el('span', {}, el('b', { textContent: p.name === me.name && !p.host ? `${p.name} (you)` : p.name }), el('small', { textContent: p.status || (p.host ? 'Host' : ROLE_INFO[p.role].name) }))))));
+    el('span', {}, el('b', { textContent: p.name === me.name && !p.host ? `${p.name} (you)` : p.name }), el('small', { textContent: p.status || (p.host ? 'Host' : ROLE_INFO[p.role].name) })),
+    ((v) => v && el('span', { className: 'voice small', title: v.muted ? 'In voice, muted' : 'In voice', dataset: { voice: v.n, me: p.name === me.name && !p.host ? 'yes' : '' } }, icon(v.muted ? 'mic-off' : 'mic')))(inVoice.get(p.host ? 'host' : p.name)) || null))));
   $('count').textContent = m.people.length;
   showDock();
   showScreen(m.screen, before);
@@ -210,6 +297,7 @@ function showDock() {
   const writes = me.role === 'suggest' || (room.claude.room && (me.role === 'once' || me.role === 'direct'));
   const spent = me.role === 'once' && room.queue.some((q) => q.mine);
   $('prompt-form').hidden = !writes || spent;
+  $('attach').hidden = !room.claude.room;
   $('prompt').placeholder = me.role === 'suggest' ? 'Suggest a prompt. The host decides.' : me.role === 'once' ? 'Your one prompt for Claude. Make it count.' : 'Write a prompt for Claude';
   $('prompt-go').textContent = me.role === 'suggest' ? 'Suggest' : 'Send';
   $('keys').hidden = !(touch && me.role === 'control');
@@ -233,21 +321,60 @@ let sending = null;
 $('prompt-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = $('prompt').value.trim();
-  if (!text) { toast('Write something first.'); return; }
+  if (!text && !shots.length) { toast('Write something first.'); return; }
   if (sending) return;
-  sending = { cid: Math.random().toString(36).slice(2) + Date.now().toString(36), text };
+  if (shots.some((s) => !s.id)) { toast('One moment, the picture is still on its way.'); return; }
+  sending = { cid: Math.random().toString(36).slice(2) + Date.now().toString(36), text, images: shots.map((s) => s.id) };
   send({ t: 'prompt', ...sending });
   setTimeout(() => { sending = null; }, 4000);
 });
 function promptAnswer(m) {
   if (m.ok && sending?.cid === m.cid && $('prompt').value.trim() === sending.text) {
     $('prompt').value = '';
+    shots = [];
+    showShots();
     grow();
     toast(me.role === 'suggest' ? 'Sent to the host.' : 'Your prompt is in.');
   }
   if (!m.ok) toast(m.note); // the text stays in the box
   sending = null;
 }
+// Pictures for the prompt: picked, pasted or dropped. They are made smaller first.
+let shots = [];
+function showShots() {
+  $('pictures').hidden = !shots.length;
+  $('pictures').replaceChildren(...shots.map((s) => el('span', { className: s.id ? '' : 'sending' }, el('img', { src: s.url, alt: 'Attached picture' }), el('button', { type: 'button', className: 'remove', title: 'Remove this picture', ariaLabel: 'Remove this picture', onclick: () => { shots = shots.filter((x) => x !== s); showShots(); } }, icon('x')))));
+}
+async function smaller(file) {
+  const pic = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(pic.width, pic.height));
+  if (scale === 1 && file.size < 1.5e6 && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return file;
+  const c = el('canvas', { width: Math.round(pic.width * scale), height: Math.round(pic.height * scale) });
+  c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+  const png = await new Promise((r) => { c.toBlob(r, 'image/png'); });
+  return png.size < 3e6 ? png : new Promise((r) => { c.toBlob(r, 'image/jpeg', 0.88); });
+}
+async function addShots(files) {
+  for (const file of [...files].filter((f) => f.type.startsWith('image/'))) {
+    if (shots.length >= 4) { toast('Up to 4 pictures fit in one prompt.'); return; }
+    const s = { url: URL.createObjectURL(file) };
+    shots.push(s);
+    showShots();
+    try {
+      const res = await fetch('upload', { method: 'POST', headers: withPass(), body: await smaller(file).catch(() => { throw new Error('This browser can not read that picture.'); }) });
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.error);
+      s.id = r.id;
+    } catch (e) { shots = shots.filter((x) => x !== s); toast(e.message || 'The picture did not go through. Try again.'); }
+    showShots();
+  }
+}
+$('attach').addEventListener('click', () => $('picture-file').click());
+$('picture-file').addEventListener('change', (e) => { addShots(e.target.files); e.target.value = ''; });
+$('prompt').addEventListener('paste', (e) => { if (e.clipboardData.files.length && !$('attach').hidden) { e.preventDefault(); addShots(e.clipboardData.files); } });
+$('dock').addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+$('dock').addEventListener('drop', (e) => { e.preventDefault(); if (!$('prompt-form').hidden && !$('attach').hidden) addShots(e.dataTransfer.files); });
+
 const grow = () => { $('prompt').style.height = 'auto'; $('prompt').style.height = `${Math.min(140, $('prompt').scrollHeight + 2)}px`; };
 $('prompt').addEventListener('input', grow);
 $('prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); $('prompt-form').requestSubmit(); } });
