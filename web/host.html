@@ -114,10 +114,19 @@
   <h2>Settings</h2>
   <form id="settings-form" method="dialog"><label class="label" for="my-name">Your name</label><input id="my-name" type="text" maxlength="40"><p>Guests see this name from your next session on.</p>
     <fieldset class="themes"><legend class="label">Look</legend><label><input type="radio" name="theme" value="light"><span class="ico" data-icon="sun"></span>Light</label><label><input type="radio" name="theme" value="dark"><span class="ico" data-icon="moon"></span>Dark</label><label><input type="radio" name="theme" value="system"><span class="ico" data-icon="monitor"></span>Same as Windows</label></fieldset>
-    <div class="options"><label class="switch"><span>Play a sound<small>When someone knocks or asks for something</small></span><input id="opt-sounds" type="checkbox" role="switch"></label>
+    <div class="options"><label class="switch"><span>Play a sound<small>When someone knocks or asks, and when you close a session</small></span><input id="opt-sounds" type="checkbox" role="switch"></label>
       <label class="switch"><span>Show a notification<small>When that happens while you're in another app</small></span><input id="opt-notify" type="checkbox" role="switch"></label>
       <label class="switch"><span>Tell me about new versions<small>Checks GitHub when CookSesh opens</small></span><input id="opt-updates" type="checkbox" role="switch"></label></div>
     <button class="primary big" type="submit"><span>Done</span></button><small id="about" class="about"></small></form>
+</dialog>
+
+<dialog id="leave" aria-labelledby="leave-title">
+  <button class="close" type="button" data-close data-icon="x" title="Go back" aria-label="Go back"></button>
+  <img class="leave-pot" src="icon.svg" alt="" width="58" height="58">
+  <h2 id="leave-title"></h2><p id="leave-text"></p>
+  <button id="leave-tray" class="primary big" type="button" data-icon="flame" autofocus><span>Keep it cooking in the tray</span></button>
+  <button id="leave-close" class="line big" type="button"><span>Close the session</span></button>
+  <small>In the tray, click the pot next to the clock to come back, or right-click it to exit.</small>
 </dialog>
 
 <dialog id="ended"><h2>Session ended</h2><p>The terminal was closed and sharing has stopped.</p><button id="again" class="primary big" type="button"><span>Back to start</span></button></dialog>

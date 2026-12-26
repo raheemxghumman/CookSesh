@@ -311,7 +311,7 @@ app.onState((s) => {
   clearInterval(countdown);
   const pill = () => {
     const secs = s.wait ? Math.max(1, Math.ceil((s.wait.until - Date.now()) / 1000)) : 0;
-    const label = s.wait ? ['hourglass', `Next try in ${secs} s`]
+    const label = s.wait ? ['hourglass', `Next try in ${secs > 90 ? `${Math.ceil(secs / 60)} min` : `${secs} s`}`]
       : { off: ['lock-keyhole', 'Private'], starting: ['radio', 'Going live'], on: ['radio', 'Live'], error: ['triangle-alert', 'Not live'] }[s.live];
     redraw('live', label, () => [icon(label[0]), label[1]]);
   };
@@ -424,6 +424,19 @@ $('screen-toggle').addEventListener('click', async () => {
     try { await screen_.start(s.id); } catch (e) { toast(e.message || 'Could not share that. Pick another one.'); }
   } }, el('img', { src: s.image, alt: '' }), el('span', {}, icon(s.screen ? 'monitor' : 'app-window'), el('span', { textContent: s.name })))));
 });
+
+// ---------- closing the window while a session runs ----------
+
+app.onClosing(() => {
+  if (prefs.sounds) chime('leave');
+  if ($('leave').open) return;
+  const inside = state?.guests?.filter((g) => g.connected).length || 0;
+  $('leave-title').textContent = `Close ${$('title').textContent}?`;
+  $('leave-text').textContent = `Closing stops the terminal${inside ? ` and disconnects ${inside === 1 ? 'your guest' : `your ${inside} guests`}` : ''}. In the tray, everything keeps running${state?.live === 'on' ? ' and your invite keeps working' : ''}.`;
+  $('leave').showModal();
+});
+$('leave-tray').addEventListener('click', () => { $('leave').close(); app.leave('tray'); });
+$('leave-close').addEventListener('click', () => app.leave('close'));
 
 // ---------- the end ----------
 

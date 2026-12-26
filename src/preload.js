@@ -12,8 +12,8 @@ contextBridge.exposeInMainWorld('app', {
   droppedPath: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   // A folder dragged in from Explorer: the page only gets the path back.
   droppedFolder: (file) => { try { return ipcRenderer.invoke('folder-of', webUtils.getPathForFile(file)); } catch { return Promise.resolve(null); } },
-  detach: send('detach'), dock: send('dock'), pin: send('pin'), bar: send('bar'), newWindow: send('new-window'), forget: send('forget'), input: send('input'), ack: send('ack'), resize: send('resize'), room: send('room'),
+  detach: send('detach'), dock: send('dock'), pin: send('pin'), bar: send('bar'), newWindow: send('new-window'), leave: send('leave'), forget: send('forget'), input: send('input'), ack: send('ack'), resize: send('resize'), room: send('room'),
   save: send('save'), share: send('share'), copy: send('copy'), openLink: send('open-link'), showFile: send('show-file'), screenFrame: send('screen-frame'),
-  onTerm: on('term'), onState: on('state'), onExited: on('exited'), onDetached: on('detached'), onChat: on('chat'), onNote: on('note'),
+  onTerm: on('term'), onState: on('state'), onExited: on('exited'), onClosing: on('closing'), onDetached: on('detached'), onChat: on('chat'), onNote: on('note'),
   onReact: on('react'), onPing: on('ping'), onUpdate: on('update'), onTheme: on('theme'), onScreenKey: on('screen-key'), onScreenOff: on('screen-off'),
 });

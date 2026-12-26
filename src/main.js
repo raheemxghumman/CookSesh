@@ -1,6 +1,6 @@
 'use strict';
 const {
-  app, BrowserWindow, Menu, Notification, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerSaveBlocker, screen, shell,
+  app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerSaveBlocker, screen, shell,
   session: electronSession,
 } = require('electron');
 const { execFile } = require('child_process');
@@ -108,17 +108,48 @@ function openWindow(options) {
 
   win.once('ready-to-show', () => { if (options || loadSettings().window?.maximized) win.maximize(); win.show(); });
   win.on('focus', () => win.flashFrame(false));
+  win.on('show', () => { ctx.inTray = false; syncTray(); });
+  // A page that no longer answers can't ask, and must not keep its window open.
+  win.on('unresponsive', () => { ctx.stuck = true; });
+  win.on('responsive', () => { ctx.stuck = false; });
+  win.webContents.on('render-process-gone', () => { ctx.stuck = true; });
   win.on('close', (e) => {
-    if (ctx.session && !ctx.session.exited && !TESTING) {
-      const choice = dialog.showMessageBoxSync(win, {
-        type: 'question', buttons: ['Close it', 'Keep it open'], defaultId: 1, cancelId: 1, title: 'CookSesh',
-        message: 'Close this session?', detail: 'The terminal stops and everyone who joined is disconnected.',
-      });
-      if (choice !== 0) { e.preventDefault(); return; }
+    if (ctx.session && !ctx.session.exited && !ctx.leaving && !quitting && !ctx.stuck) {
+      e.preventDefault();
+      if (!win.isVisible() || win.isMinimized()) showWindow(win);
+      send(ctx, 'closing'); // the page asks, in the app's own style, and answers with "leave"
+      return;
     }
     saveSettings({ window: { ...win.getNormalBounds(), maximized: win.isMaximized() } });
   });
-  win.on('closed', () => { windows.delete(id); endSession(ctx); quitIfDone(); });
+  win.on('closed', () => { windows.delete(id); endSession(ctx); syncTray(); quitIfDone(); });
+}
+function showWindow(win) {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// ---------- the tray: where a session keeps running with its window put away ----------
+
+let quitting = false;
+let tray = null;
+const putAway = () => [...windows.values()].filter((c) => c.inTray);
+const showPutAway = () => putAway().forEach((c) => showWindow(c.win));
+function syncTray() {
+  const away = putAway();
+  if (!away.length) { tray?.destroy(); tray = null; return; }
+  if (!tray) {
+    tray = new Tray(path.join(__dirname, '..', 'web', 'icon.ico'));
+    tray.on('click', showPutAway);
+  }
+  const nameOf = (c) => c.win.getTitle().replace(/ - CookSesh$/, '');
+  tray.setToolTip(away.length === 1 ? `CookSesh: ${nameOf(away[0]).slice(0, 60)}` : `CookSesh: ${away.length} sessions`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    ...away.map((c) => ({ label: `Open ${nameOf(c).replace(/&/g, '&&')}`, click: () => showWindow(c.win) })),
+    { type: 'separator' },
+    { label: 'Exit CookSesh', click: () => { for (const c of [...windows.values()]) { c.leaving = true; c.win.close(); } } },
+  ]));
 }
 
 function send(ctx, channel, data, win = ctx.win) {
@@ -143,10 +174,7 @@ function nudge(ctx, title, body) {
   n.on('click', () => {
     done();
     const w = ctx.away && !ctx.away.isDestroyed() ? ctx.away : ctx.win;
-    if (!w || w.isDestroyed()) return;
-    if (w.isMinimized()) w.restore();
-    w.show();
-    w.focus();
+    if (w && !w.isDestroyed()) showWindow(w);
   });
   n.on('close', done);
   n.on('failed', done);
@@ -270,17 +298,17 @@ async function startSharing(ctx, tries = 0) {
     tunnel.close();
     const waits = e.kind ? WAITS.slow : WAITS.quick;
     if (!e.fatal && tries < waits.length) {
-      ctx.wait = { text: e.message, until: Date.now() + waits[tries] }; // shown with a countdown
+      const pause = e.waitMs || waits[tries]; // the service may say itself how long
+      ctx.wait = { text: e.message, until: Date.now() + pause }; // shown with a countdown
       pushState(ctx);
-      await sleep(waits[tries]);
+      await sleep(pause);
       if (!current()) return; // cancelled while waiting
       ctx.tunnel = null;
       return startSharing(ctx, tries + 1);
     }
     ctx.tunnel = null;
     ctx.live = 'error';
-    // After several patient tries the likely cause is the service's own limit on new links per network.
-    ctx.error = e.kind === 'busy' ? "The link service still isn't answering. It limits how many new links one network can make in a short time, which can take up to half an hour to clear. Try again in a while." : e.message;
+    ctx.error = e.message;
     ctx.tries = 0;
     ctx.wait = null;
   }
@@ -413,7 +441,7 @@ async function planFor(o) {
   const settings = loadSettings();
   const recent = o?.recent ? settings.recents.find((e) => e.id === o.recent) : null;
   if (o?.recent && !recent) return { error: 'That session is no longer in the list.' };
-  if (recent && findOpen(recent.id)) { findOpen(recent.id).win.focus(); return { error: 'That session is already open in another window.' }; }
+  if (recent && findOpen(recent.id)) { showWindow(findOpen(recent.id).win); return { error: 'That session is already open in another window.' }; }
   const want = recent || o || {};
   const mode = MODES.includes(want.mode) ? want.mode : 'terminal';
   const cwd = String(want.cwd || '');
@@ -477,6 +505,17 @@ async function startSession(ctx, o) {
 
 handle('new-session', (ctx) => { endSession(ctx); ctx.options = null; ctx.win.setTitle('CookSesh'); });
 listen('new-window', () => openWindow(null));
+// The answer to "closing": put the window in the tray, or end the session.
+listen('leave', (ctx, how) => {
+  if (how === 'tray' && ctx.session && !ctx.session.exited) {
+    ctx.inTray = true;
+    ctx.win.hide();
+    syncTray();
+  } else if (how === 'close') {
+    ctx.leaving = true;
+    ctx.win.close();
+  }
+});
 listen('forget', (_ctx, id) => {
   const { recents } = loadSettings();
   const gone = recents.find((e) => e.id === id);
@@ -566,7 +605,11 @@ app.setAppUserModelId(APP_ID);
 if (!app.requestSingleInstanceLock({ launch })) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, _argv, _cwd, data) => openWindow(data?.launch || null));
+  app.on('second-instance', (_e, _argv, _cwd, data) => {
+    if (!data?.launch && putAway().length) showPutAway(); // opened again while a session is in the tray
+    else openWindow(data?.launch || null);
+  });
+  app.on('before-quit', () => { quitting = true; });
   Menu.setApplicationMenu(null);
   app.whenReady().then(() => {
     const { theme } = loadSettings();

@@ -59,7 +59,7 @@ function morph(change) {
 // A short, soft sound made on the spot: no audio files.
 let audio = null;
 function chime(kind) {
-  const notes = { knock: [[587.3, 0], [784, 0.13]], ask: [[659.3, 0]], chat: [[880, 0]] }[kind];
+  const notes = { knock: [[587.3, 0], [784, 0.13]], ask: [[659.3, 0]], chat: [[880, 0]], leave: [[659.3, 0], [493.9, 0.14]] }[kind];
   try {
     audio ||= new AudioContext();
     const t = audio.currentTime + 0.01;
