@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
-const { requestLink } = require('../src/tunnel');
+const { Tunnel, requestLink } = require('../src/tunnel');
 
 const ANSWER = JSON.stringify({ success: true, result: { id: 'x', hostname: 'some-words.trycloudflare.com', secret: 's' } });
 async function service(t, answer) {
@@ -34,4 +34,29 @@ test('no way to the link service is reported as such, in good time', async () =>
 test('an answer that is not a link counts as busy', async (t) => {
   const s = await service(t, (res) => res.end('<html>'));
   await assert.rejects(requestLink(s.url, { lookup: addresses('127.0.0.1') }), (e) => e.kind === 'busy' && !e.waitMs);
+});
+
+test('a link that is published late is kept, not swapped for a new one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const tunnel = new Tunnel();
+  let links = 0;
+  let asked = 0;
+  let slow = 0;
+  tunnel._launch = async () => { links++; return 'https://some-words.trycloudflare.com'; };
+  tunnel._published = async () => ++asked > 200; // comes about ten minutes later
+  tunnel.on('slow', () => { slow++; });
+  let url = null;
+  tunnel.open(1).then((u) => { url = u; });
+  let minutes = 0;
+  for (; !url && minutes < 40; minutes += 1 / 60) { t.mock.timers.tick(1000); for (let i = 0; i < 6; i++) await Promise.resolve(); }
+  assert.equal(url, 'https://some-words.trycloudflare.com');
+  assert.ok(minutes > 5, `it waited ${minutes.toFixed(1)} minutes`);
+  assert.deepEqual([links, slow], [1, 1]);
+});
+
+test('a tunnel that dies while its link is not out yet is reported, so a new one can start', async () => {
+  const tunnel = new Tunnel();
+  tunnel._launch = async () => 'https://some-words.trycloudflare.com';
+  tunnel._published = async () => { tunnel.gone = true; return false; };
+  await assert.rejects(tunnel.open(1), (e) => e.kind === 'busy');
 });

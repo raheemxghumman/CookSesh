@@ -12,6 +12,11 @@ const path = require('path');
 
 const EXE = path.join(__dirname, '..', 'bin', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
 const START_TIMEOUT = 60_000;
+// Cloudflare can take many minutes to publish the name of a new link
+// (cloudflare/cloudflared#1835). The link is good, and a new one would start the
+// wait over, so this one is kept.
+const PUBLISH_TIMEOUT = 40 * 60_000;
+const SLOW_AFTER = 20_000;
 const SERVICE = 'https://api.trycloudflare.com/tunnel';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -127,6 +132,7 @@ class Tunnel extends EventEmitter {
       });
       child.on('exit', () => {
         clearTimeout(timer);
+        this.gone = true;
         reject(whyItFailed(log));
         if (this.ready && !this.closed) this.emit('lost');
       });
@@ -137,19 +143,23 @@ class Tunnel extends EventEmitter {
   // sooner, or asking the home router, gets "no such address" remembered for a
   // while and breaks the link for everyone on the Wi-Fi.
   async _waitUntilReachable(url) {
-    const host = new URL(url).hostname;
-    const dns = new Resolver({ timeout: 1500, tries: 1 });
-    dns.setServers(await nameServers());
-    const deadline = Date.now() + START_TIMEOUT;
-    let ips = null;
-    while (Date.now() < deadline && !this.closed) {
-      ips ??= await dns.resolve4(host).catch(() => null);
-      // Some networks can reach only some of the addresses; one is enough.
-      if (ips && await Promise.any(ips.map((ip) => probe(host, ip))).catch(() => false)) return;
-      await sleep(ips ? 1000 : 300);
+    const from = Date.now();
+    let slow = false;
+    while (Date.now() - from < PUBLISH_TIMEOUT && !this.closed) {
+      if (this.gone) throw failure('busy', 'The connection to the link service was lost.');
+      if (!slow && Date.now() - from > SLOW_AFTER) { slow = true; this.emit('slow'); }
+      if (await this._published(new URL(url).hostname)) return;
+      await sleep(slow ? 3000 : 500);
     }
     this.close();
     throw new Error('The link was created but could not be reached. Try again.');
+  }
+
+  async _published(host) {
+    if (!this.dns) { this.dns = new Resolver({ timeout: 1500, tries: 1 }); this.dns.setServers(await nameServers()); }
+    this.ips ??= await this.dns.resolve4(host).catch(() => null);
+    // Some networks can reach only some of the addresses; one is enough.
+    return !!this.ips && Promise.any(this.ips.map((ip) => probe(host, ip))).catch(() => false);
   }
 
   // Leaves just enough time for guests to be told that sharing has stopped.
@@ -192,6 +202,7 @@ class LocalTunnel extends EventEmitter {
   async open(port) {
     await sleep(120);
     if (this.closed) throw new Error('Cancelled');
+    if (this.plan === 'slow') { this.emit('slow'); await sleep(4000); if (this.closed) throw new Error('Cancelled'); }
     const [, kind, times] = this.plan.match(/^(busy|offline):(\d+)(?::\d+)?$/) || [];
     if (kind && LocalTunnel.failed < Number(times)) { LocalTunnel.failed++; throw whyItFailed(kind === 'busy' ? 'failed to request quick Tunnel' : 'no such host'); }
     this.ready = true;
