@@ -4063,7 +4063,7 @@ var require_package = __commonJS({
     module2.exports = {
       name: "cooksesh",
       productName: "CookSesh",
-      version: "1.2.0",
+      version: "1.2.1",
       description: "Share a terminal or a Claude Code session through a link. Friends join from any browser, and their Claude can talk to yours.",
       keywords: [
         "terminal",

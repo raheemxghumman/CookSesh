@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+**Fixed**
+- Going live works again while Cloudflare is slow to publish new links ([cloudflared#1835](https://github.com/cloudflare/cloudflared/issues/1835)). CookSesh gave up on a good link after a minute and started over. It now keeps the link until it works, and says why it is waiting
+
 ## 1.2.0
 
 **Commands for Claude Code**
