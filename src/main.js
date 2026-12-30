@@ -238,7 +238,7 @@ function pushState(ctx) {
   if (!ctx.session) return;
   const { room } = ctx;
   const state = {
-    ...ctx.session.state(), live: ctx.live, error: ctx.error, tries: ctx.tries || 0, wait: ctx.live === 'starting' ? ctx.wait || null : null,
+    ...ctx.session.state(), live: ctx.live, error: ctx.error, tries: ctx.tries || 0, slow: ctx.live === 'starting' && !!ctx.slow, wait: ctx.live === 'starting' ? ctx.wait || null : null,
     invite: room && { url: ctx.direct || linkFor(room), id: pretty(room.id), pass: pretty(room.pass), qr: ctx.qr, backup: !!ctx.direct },
   };
   sendBoth(ctx, 'state', state);
@@ -302,6 +302,8 @@ async function startSharing(ctx, tries = 0) {
   ctx.direct = null;
   ctx.tries = tries;
   ctx.wait = null;
+  ctx.slow = false;
+  tunnel.on('slow', () => { if (current()) { ctx.slow = true; pushState(ctx); } });
   pushState(ctx);
   if (!tries) announce(ctx, null).catch(() => {}); // the link already works, as "not started yet"
   try {

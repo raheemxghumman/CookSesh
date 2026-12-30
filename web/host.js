@@ -398,6 +398,7 @@ app.onState((s) => {
   }[s.live]));
   if (s.live === 'error' && before?.live !== 'error') toast(s.error);
   if (s.live === 'on' && before?.live === 'starting') toast("You're live. Your link works now.");
+  if (s.slow && !before?.slow) toast(`${SLOW} Your invite stays the same.`);
   if (s.wait && !before?.wait && !s.tries) toast(`${s.wait.text} CookSesh keeps trying.`);
 
   redraw('screen-toggle', s.screen, () => (s.screen ? [icon('monitor-x'), el('span', { textContent: 'Stop screen' })] : [icon('monitor-up'), el('span', { textContent: 'Share screen' })]));
@@ -423,7 +424,7 @@ app.onState((s) => {
   $('nobody').hidden = s.guests.length + s.requests.length > 0;
   $('nobody-text').textContent = s.locked ? 'The room is locked. Unlock it to let people in.'
     : s.wait ? `${s.wait.text} CookSesh keeps trying, and your invite stays the same.`
-      : { on: "Send your invite and they'll show up here.", starting: 'Going live. You can already send your invite.', off: 'Sharing is off. Start sharing, then send your invite.', error: "You aren't live yet. Click Try again." }[s.live];
+      : { on: "Send your invite and they'll show up here.", starting: s.slow ? `${SLOW} Leave CookSesh open. You can already send your invite.` : 'Going live. You can already send your invite.', off: 'Sharing is off. Start sharing, then send your invite.', error: "You aren't live yet. Click Try again." }[s.live];
   $('count').textContent = 1 + s.guests.filter((g) => g.connected).length;
   redraw('default-role', [roles], () => rolesHere().map((r) => el('option', { value: r, textContent: ROLE_INFO[r].name })));
   $('default-role').value = s.defaultRole;
@@ -459,7 +460,7 @@ app.onState((s) => {
     $('invite-note').hidden = s.live === 'on' && !s.invite.backup && !s.locked;
     $('invite-note').textContent = s.invite.backup ? "The short link isn't reachable right now, so this is a longer backup link. Room ID and password won't work until it's back."
       : s.locked && s.live === 'on' ? 'The room is locked, so nobody new can join with this until you unlock it.'
-        : { off: "You aren't sharing right now. Anyone who opens this waits until you start.", starting: s.wait ? 'You can send this now. Anyone who opens it waits until you go live.' : 'You can send this now. Anyone who opens it waits until you go live, usually under 30 seconds.', error: "You aren't live yet. Click Try again first." }[s.live] || '';
+        : { off: "You aren't sharing right now. Anyone who opens this waits until you start.", starting: s.slow ? `You can send this now. ${SLOW} Whoever opens it gets in as soon as it is ready.` : s.wait ? 'You can send this now. Anyone who opens it waits until you go live.' : 'You can send this now. Anyone who opens it waits until you go live, usually under 30 seconds.', error: "You aren't live yet. Click Try again first." }[s.live] || '';
   }
 });
 $('default-role').addEventListener('change', (e) => app.save({ defaultRole: e.target.value }));
@@ -468,6 +469,7 @@ $('locked').addEventListener('change', (e) => app.room('setLocked', e.target.che
 
 // ---------- Claude: replies, changes, files, other Claudes ----------
 
+const SLOW = 'Cloudflare is slow to switch on new links right now. It can take several minutes.';
 const panels = new Panels({
   host: true, openLink: (u) => app.openLink(u), copy: (t) => app.copy(t), room: (...a) => app.room(...a), removeFile: (id) => app.room('removeFile', id),
   review: (n) => { const more = n > Number($('review-count').textContent || 0); $('review-count').textContent = n; $('review-count').hidden = !n; if (more && $('side').dataset.current !== 'claudes' && !document.body.classList.contains('focused')) pickTab('claudes'); },

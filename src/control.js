@@ -106,7 +106,7 @@ class Control {
       case 'share': {
         const live = await app.start();
         const copied = app.copy(app.invite().url) ? '\n\nThe link is on your clipboard.' : '';
-        if (live !== 'on') return `The room is open, but the public link is not ready yet. Its invite already works, and guests get in as soon as it is.\n\n${this._invite()}${copied}`;
+        if (live !== 'on') return `The room is open, but the public link is not ready yet. Cloudflare can take several minutes to switch on a new one, so leave this running. The invite already works, and guests get in as soon as it is.\n\n${this._invite()}${copied}`;
         return `You are live.\n\n${this._invite()}${copied}`;
       }
       case 'invite': return this._invite();
